@@ -10,7 +10,15 @@ struct hvf_vcpu_args  { uint32_t vcpu; uint32_t _pad; };
 struct hvf_reg_args   { uint32_t vcpu; uint32_t reg;   uint64_t value; };
 struct hvf_vmcs_args  { uint32_t vcpu; uint32_t field; uint64_t value; };
 struct hvf_cap_args   { uint32_t field; uint32_t _pad; uint64_t value; };
-struct hvf_run_args   { uint32_t vcpu; uint32_t exit_reason; uint64_t qualification; };
+/* reenter (in): after an exit for a host interrupt, go back into the guest
+   up to this many times without returning. 0 returns every exit.
+   kicked (out): HVF_RUN_* below, meaningful when the exit reason is 1. */
+struct hvf_run_args   { uint32_t vcpu; uint32_t exit_reason; uint32_t kicked; uint32_t reenter;
+                        uint64_t qualification; };
+#define HVF_RUN_HOSTINTR 0   /* a host interrupt; nothing for the client to do */
+#define HVF_RUN_KICKED   1   /* HVF_IOC_VCPU_KICK asked for this return */
+#define HVF_RUN_EVENT    2   /* a host interrupt cut short the delivery of a guest
+                                event; the client must inject it again */
 #ifndef HVF_RAWCAPS_DEFINED
 #define HVF_RAWCAPS_DEFINED
 /* What the CPU itself reports, before the kext's own limits: msr[i] is MSR
@@ -30,6 +38,7 @@ struct hvf_rawcaps { uint64_t msr[18]; uint32_t cpuid1_ecx, cpuid7_ebx; uint64_t
 #define HVF_IOC_VMCS_WRITE   _IOW('h', 9, struct hvf_vmcs_args)
 #define HVF_IOC_CAP_READ     _IOWR('h', 10, struct hvf_cap_args)
 #define HVF_IOC_VCPU_RUN     _IOWR('h', 11, struct hvf_run_args)
+#define HVF_IOC_VCPU_KICK    _IOW('h', 14, struct hvf_vcpu_args)
 #define HVF_IOC_RAW_CAPS     _IOR('h', 22, struct hvf_rawcaps)
 
 #endif /* HVF_IOCTL_H */

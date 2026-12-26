@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <string.h>
+#include <mach/mach_time.h>
 
 static int g_fd = -1;
 
@@ -99,6 +100,35 @@ hv_return_t hv_vcpu_run(hv_vcpuid_t vcpu) {
     return do_ioctl(HVF_IOC_VCPU_RUN, &a);
 }
 
+/* Like hv_vcpu_run, but an exit for a host interrupt goes straight back into
+   the guest. Returns for any other exit, for hv_vcpu_interrupt, for a host
+   interrupt that cut short the delivery of a guest event (exit reason 1 with
+   IDT-vectoring information valid: the caller injects the event again), and
+   once the deadline (mach_absolute_time units) has passed, with exit reason 1.
+   Each trip through the loop returns to user space, so signals are delivered. */
+hv_return_t hv_vcpu_run_until(hv_vcpuid_t vcpu, uint64_t deadline) {
+    struct hvf_run_args a;
+    hv_return_t r;
+    do {
+        memset(&a, 0, sizeof a); a.vcpu = vcpu; a.reenter = 64;
+        r = do_ioctl(HVF_IOC_VCPU_RUN, &a);
+        if (r != HV_SUCCESS) return r;
+    } while (a.exit_reason == 1 && a.kicked == HVF_RUN_HOSTINTR
+             && (deadline == HV_DEADLINE_FOREVER || mach_absolute_time() < deadline));
+    return HV_SUCCESS;
+}
+
+/* The kick is remembered: a vcpu that is not running returns from its next
+   run at once. A running one returns at this CPU's next host interrupt. */
+hv_return_t hv_vcpu_interrupt(hv_vcpuid_t *vcpus, unsigned int vcpu_count) {
+    hv_return_t r = HV_SUCCESS;
+    for (unsigned int i = 0; i < vcpu_count; i++) {
+        struct hvf_vcpu_args a; memset(&a, 0, sizeof a); a.vcpu = vcpus[i];
+        if (g_fd < 0 || do_ioctl(HVF_IOC_VCPU_KICK, &a) != HV_SUCCESS) r = HV_ERROR;
+    }
+    return r;
+}
+
 /* Not implemented in this slice. Present so HVF clients link. */
 #define UNSUP(decl) hv_return_t decl { return HV_UNSUPPORTED; }
 #define U __attribute__((unused))
@@ -112,7 +142,5 @@ UNSUP(hv_vcpu_read_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U uint64_t *value))
 UNSUP(hv_vcpu_write_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U uint64_t value))
 UNSUP(hv_vcpu_flush(U hv_vcpuid_t vcpu))
 UNSUP(hv_vcpu_invalidate_tlb(U hv_vcpuid_t vcpu))
-UNSUP(hv_vcpu_interrupt(U hv_vcpuid_t *vcpus, U unsigned int vcpu_count))
 UNSUP(hv_vcpu_get_exec_time(U hv_vcpuid_t vcpu, U uint64_t *time))
-UNSUP(hv_vcpu_run_until(U hv_vcpuid_t vcpu, U uint64_t deadline))
 UNSUP(hv_vmx_vcpu_set_apic_address(U hv_vcpuid_t vcpu, U hv_gpaddr_t gpa))

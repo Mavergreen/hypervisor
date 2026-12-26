@@ -53,5 +53,7 @@ extern const struct segfields seg_fields[8];  /* CS ES SS DS FS GS LDTR TR */
 /* Tests. */
 void t_skeleton(int dump);
 void t_prot32(void);
+void t_kick(void);
+int  spin_forever(void);
 
 #endif

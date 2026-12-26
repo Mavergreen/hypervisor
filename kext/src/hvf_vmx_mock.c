@@ -101,9 +101,12 @@ int hvf_vmx_raw_caps(struct hvf_rawcaps *out) {
     return 0;
 }
 
-int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
-                     uint32_t *exit_reason, uint64_t *qualification) {
-    (void)vm; (void)vcpu;
+void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) { (void)vm; (void)vcpu; }
+
+int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,
+                     uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked) {
+    (void)vm; (void)vcpu; (void)reenter;
+    *kicked = 0;
     *exit_reason = 10;     /* 10 == EXIT_REASON_CPUID (mock pretends the guest hit CPUID) */
     *qualification = 0;
     return 0;

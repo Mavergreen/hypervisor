@@ -4,6 +4,7 @@
 #include <mach/mach_types.h>   /* task_t */
 
 struct hvf_vm;
+#define HVF_MAX_VCPU 4
 
 /* Returns 0 on success, non-zero errno-style on failure.
  * Mock (Phase 1) and real (Phase 2) both implement this exact interface. */
@@ -23,7 +24,11 @@ int  hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64
 int  hvf_vmx_cap_read(uint32_t field, uint64_t *val);
 struct hvf_rawcaps;
 int  hvf_vmx_raw_caps(struct hvf_rawcaps *out);
-int  hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
-                      uint32_t *exit_reason, uint64_t *qualification);
+/* reenter and *kicked: see struct hvf_run_args. */
+int  hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,
+                      uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked);
+/* Makes the vcpu's current run, or else its next one, return. Takes no lock
+   and does not touch the VM, so it is safe against a concurrent destroy. */
+void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu);
 
 #endif

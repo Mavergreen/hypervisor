@@ -95,6 +95,7 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         int fail;
         if (v->used) continue;
         memset(v, 0, sizeof(*v));
+        hvf_kick_reset(i);          /* a kick meant for the slot's last owner */
         if (hvf_page_alloc(&v->vmcs)) return 1;
         /* The region starts with the VMCS revision identifier. */
         *(uint32_t *)v->vmcs.va = (uint32_t)hvf_rdmsr(MSR_VMX_BASIC) & 0x7fffffffu;
@@ -129,6 +130,7 @@ int hvf_vmx_vmcs_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t
     if (!v) return 1;
     /* Host state and the EPT pointer are kernel addresses. */
     if (hvf_field_is_kext_owned(field)) { *val = 0; return 0; }
+    if (hvf_synth_read(v, field, val)) return 0;
     if (hvf_vmcs_enter(v)) return 1;
     fail = vmx_vmread(field, val);
     hvf_vmcs_leave(v);

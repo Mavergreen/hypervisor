@@ -476,6 +476,32 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   the dev guest a running vcpu cannot be stopped by a timer the kext arms; it
   needs an interrupt from outside. UNVERIFIED on the MacPro (Ivy Bridge has
   the preemption timer according to Intel's documentation; not measured).
+- **Stopping a running vcpu (`hv_vcpu_interrupt`). MEASURED in the dev guest
+  (2 vCPUs, Fusion 8.5.10), 2026-12-26.** Mechanism: a per-vcpu flag the kext
+  checks with interrupts off before every entry; no timer, no IPI of the
+  kext's own, no signal sent by the framework. A vcpu already in the guest
+  comes out at that CPU's next host interrupt, sees the flag, and returns.
+  `sudo ./probe/hvf_probe`, a guest spinning in `jmp .`, kick from a second
+  thread after 50 ms: worst of 10 from the kick to the return of
+  `hv_vcpu_run_until` was 0.127 ms; with `pthread_kill(SIGUSR1)` on the vcpu's
+  thread as well, 0.115 ms. So the signal bought nothing measurable here.
+  UNVERIFIED: why the unsignalled case is that fast (a scheduler interrupt on
+  the kicker's wake-up is the guess), and the worst case on a machine with
+  more idle cores, which the reasoning bounds only by the host's timer period.
+  QEMU signals the vcpu thread itself before calling `hv_vcpu_interrupt`.
+  A kick that arrives before the run is reported as exit reason 1 without
+  entering the guest; an event that was due for injection is then reported as
+  cut short (IDT-vectoring information) and withdrawn, as the CPU itself
+  would have done had the interrupt landed on the entry.
+- **`hv_vcpu_run_until` goes back into the guest after host-interrupt exits**:
+  up to 64 times in the kernel with interrupts on in between, then through
+  user space, so signals arrive. It returns for a kick, for any other exit,
+  and for a host interrupt that cut short the delivery of a guest event (the
+  client re-injects, as with `hv_vcpu_run`). `SIGKILL` of a process whose vcpu
+  was spinning (`tests/kill-running.sh`): gone within 2 s, wired pages back
+  (65617 before, 65913 spinning, 65612 after), kext unloads. What Apple's
+  framework does at a deadline other than forever is UNVERIFIED; ours returns
+  exit reason 1.
 - **How tightly `mavericks-docker` wires in Fusion's device/network model** vs.
   treating the runner as swappable — decides whether a QEMU-hvf swap is a small
   `components/` change or a deeper run-path rework. **STILL OPEN — attempted, not

@@ -1,0 +1,161 @@
+#include "harness.h"
+#include <mach/mach_time.h>
+#include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
+
+GUEST(spin);
+GUEST(skeleton);
+
+static double ms_since(uint64_t t0) {
+    static mach_timebase_info_data_t tb;
+    if (!tb.denom) mach_timebase_info(&tb);
+    return (double)(mach_absolute_time() - t0) * tb.numer / tb.denom / 1e6;
+}
+
+struct kicker {
+    hv_vcpuid_t vcpu;
+    useconds_t delay;
+    int destroy;            /* 1: destroy the vcpu, 2: destroy the VM, instead of interrupting */
+    pthread_t signal_to;    /* also signal this thread, if signal_it */
+    int signal_it;
+    volatile uint64_t at;   /* mach time just before the call */
+    volatile hv_return_t ret;
+};
+
+static void *kicker_main(void *arg) {
+    struct kicker *k = arg;
+    usleep(k->delay);
+    k->at = mach_absolute_time();
+    if (k->destroy == 2) k->ret = hv_vm_destroy();
+    else if (k->destroy) k->ret = hv_vcpu_destroy(k->vcpu);
+    else k->ret = hv_vcpu_interrupt(&k->vcpu, 1);
+    if (k->signal_it) pthread_kill(k->signal_to, SIGUSR1);
+    return NULL;
+}
+
+static void on_usr1(int sig) { (void)sig; }
+
+static void spin_setup(struct testvm *t) {
+    guest_load(t->page, guest_spin_start, guest_spin_end);
+    guest_state_real(t->vcpu);
+    hv_vcpu_write_register(t->vcpu, HV_X86_RIP, 0x1000);
+}
+
+/* One kick of a spinning vcpu from a second thread. Returns the time from
+   the kick to the return of hv_vcpu_run_until in ms, or -1. */
+static double kick_once(struct testvm *t, useconds_t delay, int signal_it, const char *what) {
+    struct kicker k = { .vcpu = t->vcpu, .delay = delay,
+                        .signal_to = pthread_self(), .signal_it = signal_it };
+    pthread_t th;
+    uint64_t reason = 0, t0 = mach_absolute_time();
+    hv_return_t r;
+    double ran, lat;
+    char msg[160];
+    if (pthread_create(&th, NULL, kicker_main, &k)) { CHECK(0, "kick: thread"); return -1; }
+    r = hv_vcpu_run_until(t->vcpu, HV_DEADLINE_FOREVER);
+    ran = ms_since(t0);
+    lat = k.at ? ms_since(k.at) : -1;
+    pthread_join(th, NULL);
+    snprintf(msg, sizeof msg, "kick (%s): run-until returns HV_SUCCESS", what);
+    CHECK(OK(r) && OK(k.ret), msg);
+    hv_vmx_vcpu_read_vmcs(t->vcpu, 0x4402, &reason);
+    snprintf(msg, sizeof msg, "kick (%s): exit reason is 1", what);
+    CHECK((reason & 0x8000ffff) == 1, msg);
+    snprintf(msg, sizeof msg, "kick (%s): the vcpu ran until it was kicked", what);
+    CHECK(k.at && ran >= delay / 1000.0 * 0.8, msg);
+    snprintf(msg, sizeof msg, "kick (%s): back within 100 ms of the kick", what);
+    CHECK(lat >= 0 && lat < 100, msg);
+    return lat;
+}
+
+void t_kick(void) {
+    struct testvm t;
+    uint64_t reason = 0, t0;
+    useconds_t delay = quiet ? 2000 : 50000;
+    int rounds = quiet ? 1 : 10;
+    double worst[2] = { 0, 0 };
+    pid_t load = -1;
+
+    signal(SIGUSR1, on_usr1);
+    CHECK(testvm_open(&t, 0x1000), "kick: VM with a page at 0x1000");
+    if (!t.ok) { testvm_close(&t); return; }
+    spin_setup(&t);
+
+    /* Sticky: a kick before the run makes that run return at once. */
+    CHECK(OK(hv_vcpu_interrupt(&t.vcpu, 1)), "kick: interrupt a vcpu that is not running");
+    t0 = mach_absolute_time();
+    CHECK(OK(hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER)), "kick: run-until after an early kick");
+    CHECK(ms_since(t0) < 20, "kick: an early kick returns the next run at once");
+    hv_vmx_vcpu_read_vmcs(t.vcpu, 0x4402, &reason);
+    CHECK((reason & 0x8000ffff) == 1, "kick: an early kick reads as exit reason 1");
+
+    /* The early kick was used up: the next run spins until kicked again. */
+    for (int s = 0; s < 2; s++)
+        for (int i = 0; i < rounds; i++) {
+            double lat = kick_once(&t, delay, s, s ? "with a signal" : "no signal");
+            if (lat > worst[s]) worst[s] = lat;
+        }
+    if (!quiet)
+        printf("kick latency, worst of %d: %.3f ms without a signal, %.3f ms with pthread_kill\n",
+               rounds, worst[0], worst[1]);
+
+    /* Run-until hides host interrupts: the skeleton's first exit is always
+       CPUID, even with another process competing for the CPU. */
+    guest_load(t.page, guest_skeleton_start, guest_skeleton_end);
+    if (!quiet) {
+        load = fork();
+        if (load == 0) for (;;) ;
+    }
+    int n = quiet ? 10 : 1000, bad = 0;
+    for (int i = 0; i < n; i++) {
+        hv_vcpu_write_register(t.vcpu, HV_X86_RIP, 0x1000);
+        if (!OK(hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER))) bad++;
+        hv_vmx_vcpu_read_vmcs(t.vcpu, 0x4402, &reason);
+        if ((reason & 0x8000ffff) != 10) bad++;
+    }
+    if (load > 0) kill(load, SIGKILL);
+    CHECK(bad == 0, "run-until: every return is the guest's CPUID exit, never a host interrupt");
+
+    /* Destroying the vcpu from another thread gets a spinning run out. */
+    spin_setup(&t);
+    struct kicker k = { .vcpu = t.vcpu, .delay = delay, .destroy = 1 };
+    pthread_t th;
+    if (pthread_create(&th, NULL, kicker_main, &k)) { CHECK(0, "destroy: thread"); return; }
+    (void)hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER);
+    double lat = k.at ? ms_since(k.at) : -1;
+    pthread_join(th, NULL);
+    CHECK(lat >= 0 && lat < 200, "destroy during run: the run returns within 200 ms");
+    CHECK(OK(hv_vm_destroy()), "destroy during run: the VM is then destroyed");
+    free(t.page);
+
+    /* So does destroying the whole VM, which also closes the device. */
+    CHECK(testvm_open(&t, 0x1000), "VM destroy during run: a new VM");
+    if (!t.ok) { testvm_close(&t); return; }
+    spin_setup(&t);
+    struct kicker k2 = { .vcpu = t.vcpu, .delay = delay, .destroy = 2 };
+    if (pthread_create(&th, NULL, kicker_main, &k2)) { CHECK(0, "VM destroy: thread"); return; }
+    (void)hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER);
+    lat = k2.at ? ms_since(k2.at) : -1;
+    pthread_join(th, NULL);
+    CHECK(lat >= 0 && lat < 200, "VM destroy during run: the run returns within 200 ms");
+    CHECK(OK(k2.ret), "VM destroy during run: the destroy succeeds");
+    free(t.page);
+}
+
+/* --spin: a vcpu that stays in the guest until the process is killed. Maps
+   1 MiB so the wiring shows in vm_stat. */
+int spin_forever(void) {
+    hv_vcpuid_t vcpu;
+    void *mem;
+    if (!OK(hv_vm_create(HV_VM_DEFAULT)) || !OK(hv_vcpu_create(&vcpu, HV_VCPU_DEFAULT))) return 1;
+    if (posix_memalign(&mem, 0x1000, 0x100000)) return 1;
+    memset(mem, 0, 0x100000);
+    if (!OK(hv_vm_map(mem, 0, 0x100000, RWX))) return 1;
+    guest_load((char *)mem + 0x1000, guest_spin_start, guest_spin_end);
+    guest_state_real(vcpu);
+    hv_vcpu_write_register(vcpu, HV_X86_RIP, 0x1000);
+    printf("spinning\n"); fflush(stdout);
+    for (;;)
+        if (!OK(hv_vcpu_run_until(vcpu, HV_DEADLINE_FOREVER))) return 1;
+}

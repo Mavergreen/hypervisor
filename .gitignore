@@ -6,3 +6,4 @@ probe/hvf_probe
 build/
 .superpowers/
 .idea/
+probe/hvf_probe.dSYM/

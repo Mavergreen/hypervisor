@@ -184,8 +184,51 @@ static inline uint32_t seg_desc_limit(uint16_t sel) {
     return ok ? lim : ~0u;
 }
 
-int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
-                     uint32_t *exit_reason, uint64_t *qualification) {
+/* One flag per vcpu slot: 0, or 1 once a kick is waiting to be reported.
+   Outside any VM so that a kick needs no lock and cannot touch freed memory. */
+static volatile UInt32 hvf_kick_flag[HVF_MAX_VCPU];
+
+void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) {
+    (void)vm;
+    if (vcpu < HVF_MAX_VCPU) (void)OSCompareAndSwap(0, 1, &hvf_kick_flag[vcpu]);
+}
+void hvf_kick_reset(uint32_t vcpu) {
+    if (vcpu < HVF_MAX_VCPU) (void)OSCompareAndSwap(1, 0, &hvf_kick_flag[vcpu]);
+}
+
+/* A kick found before the first entry of a run: report what the CPU would
+   have reported had a host interrupt arrived as the entry completed. That is
+   exit reason 1, and an event that was due to be injected shows up as cut
+   short (IDT-vectoring information) and is no longer due (SDM 27.2.4). The
+   client reads these through hvf_vmx_vmcs_read. Caller has the VMCS loaded. */
+static void synth_host_intr_exit(struct hvf_vcpu *v) {
+    uint64_t info = 0, err = 0, len = 0;
+    (void)vmx_vmread(VMCS_ENTRY_INTR_INFO, &info);
+    (void)vmx_vmread(VMCS_ENTRY_EXC_ERR, &err);
+    (void)vmx_vmread(VMCS_ENTRY_INSTR_LEN, &len);
+    v->synth = 1;
+    v->synth_idt = (info & (1ull << 31)) ? (uint32_t)info : 0;
+    v->synth_err = (uint32_t)err;
+    v->synth_len = (uint32_t)len;
+    if (info & (1ull << 31)) (void)vmx_vmwrite(VMCS_ENTRY_INTR_INFO, info & ~(1ull << 31));
+}
+int hvf_synth_read(struct hvf_vcpu *v, uint32_t field, uint64_t *val) {
+    if (!v->synth) return 0;
+    switch (field) {
+    case 0x4402: *val = 1; return 1;                /* exit reason */
+    case 0x4404: case 0x4406: *val = 0; return 1;   /* exit interruption info, error code */
+    case 0x4408: *val = v->synth_idt; return 1;     /* IDT-vectoring info */
+    case 0x440a: *val = v->synth_err; return 1;     /* IDT-vectoring error code */
+    case 0x440c: *val = v->synth_len; return 1;     /* exit instruction length */
+    case 0x6400: *val = 0; return 1;                /* exit qualification */
+    default: return 0;
+    }
+}
+
+/* One VM entry and its exit. entered: entries this run has already made.
+   Returns 0 with *kicked set and no entry made if a kick was waiting. */
+static int run_once(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
+                    uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked) {
     struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);
     struct hvf_dtr gdtr, idtr;
     uint16_t ldtr, ds, es, fs, gs;
@@ -195,8 +238,6 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
     uint32_t tr_limit;
     int bad = 0, fail, differ = -1;
 
-    *exit_reason = 0;
-    *qualification = 0;
     if (!v) return 1;
     if (hvf_host_damaged) return 1;
     /* A VM exit sets the TR limit to 0x67 and this kext does not reload TR.
@@ -210,6 +251,22 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
     invept_type = (hvf_rdmsr(MSR_VMX_EPT_VPID_CAP) & (1ull << 26)) ? 2 : 1;
 
     if (hvf_vmcs_enter(v)) return 1;
+
+    /* Interrupts are off from here to the entry, so a kick that arrives
+       after this check and interrupts this CPU is pending at the entry and
+       ends it at once. One that does not interrupt is seen after the next
+       host interrupt. */
+    if (OSCompareAndSwap(1, 0, &hvf_kick_flag[vcpu])) {
+        /* After an entry, the VMCS already describes a host-interrupt exit. */
+        if (!entered) {
+            synth_host_intr_exit(v);
+            *exit_reason = 1;
+            *qualification = 0;
+        }
+        hvf_vmcs_leave(v);
+        *kicked = HVF_RUN_KICKED;
+        return 0;
+    }
 
     /* A VM exit leaves DS, ES, FS and GS holding the host selector fields,
        which cannot carry RPL or TI bits. DS and ES are put back below. FS and
@@ -264,7 +321,7 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
 
     fail = hvf_vmx_enter(v->gpr);
 
-    if (!fail) v->cr2 = rd_cr2();
+    if (!fail) { v->cr2 = rd_cr2(); v->synth = 0; }
     wr_cr2(host_cr2);
 
     if (!fail) {
@@ -295,6 +352,12 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
         }
         /* Reason 41: a machine check during the entry itself. */
         if ((reason & 0xffff) == 41) __asm__ __volatile__("int $18");
+        /* A host interrupt during the delivery of a guest event: entering
+           again without injecting the event again would lose it. */
+        if (reason == 1) {
+            (void)vmx_vmread(0x4408, &info);
+            if (info & (1ull << 31)) *kicked = HVF_RUN_EVENT;
+        }
     } else {
         (void)vmx_vmread(0x4400, &err);     /* VM-instruction error */
     }
@@ -314,4 +377,20 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
     *exit_reason = (uint32_t)reason;
     *qualification = qual;
     return 0;
+}
+
+int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,
+                     uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked) {
+    *exit_reason = 0;
+    *qualification = 0;
+    *kicked = HVF_RUN_HOSTINTR;
+    if (vcpu >= HVF_MAX_VCPU) return 1;
+    if (reenter > 64) reenter = 64;
+    /* Interrupts are on between entries, so the host handles the interrupt
+       that ended each one, and may run another thread here. Returning after
+       a bounded number lets signals reach the caller. */
+    for (unsigned n = 0;; n++) {
+        if (run_once(vm, vcpu, n, exit_reason, qualification, kicked)) return 1;
+        if (*exit_reason != 1 || *kicked != HVF_RUN_HOSTINTR || n >= reenter) return 0;
+    }
 }

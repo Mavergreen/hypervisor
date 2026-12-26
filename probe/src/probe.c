@@ -1,4 +1,5 @@
 #include "harness.h"
+#include <unistd.h>
 
 /* --rawcaps: what the CPU under the kext offers, for planning. Prints every
    capability MSR and one have/MISSING line per feature later work needs. */
@@ -33,11 +34,12 @@ static int rawcaps(void) {
 /* hvf_probe [--dump] [--oracle] [N]: run the whole create, run, destroy sequence N times
    (default 1), stopping at the first failure. */
 int main(int argc, char **argv) {
-    int dump = 0;
+    int dump = 0, spin = 0;
     long n = 1, done = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--rawcaps")) return rawcaps();
         else if (!strcmp(argv[i], "--dump")) dump = 1;
+        else if (!strcmp(argv[i], "--spin")) spin = 1;
         else if (!strcmp(argv[i], "--oracle")) oracle = 1;
         else n = strtol(argv[i], NULL, 10);
     }
@@ -46,11 +48,14 @@ int main(int argc, char **argv) {
     uint64_t cap = 0;
     mock = OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &cap)) && (cap >> 32) == 0x4d4f434b;
     if (mock) printf("mock kext: checking the call protocol only\n");
+    if (spin) return spin_forever();
     for (done = 0; done < n && !failures; done++) {
         quiet = done > 0;
+        alarm(60);                  /* a test that hangs fails by signal */
         t_skeleton(dump && done == 0);
         if (mock) continue;         /* the mock cannot run a guest */
         t_prot32();
+        t_kick();
     }
     if (failures) printf("\n%d FAILURE(S) in iteration %ld of %ld\n", failures, done, n);
     else if (n > 1) printf("\nALL PASS (%ld iterations)\n", n);

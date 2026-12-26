@@ -4,6 +4,7 @@
    kext includes this. */
 #include "hvf_vmx.h"
 #include "hvf_ioctl.h"
+#include <libkern/OSAtomic.h>
 #include "hvf_ept.h"
 #include <libkern/libkern.h>
 #include <sys/malloc.h>
@@ -11,7 +12,6 @@
 #include <i386/vmx.h>
 #include <i386/machine_routines.h>
 #include "hvf_mem.h"
-#define HVF_MAX_VCPU 4
 #define HVF_MAX_PINS 16
 /* Indices into Apple's hv_x86_reg_t (shim hv.h). RIP, RFLAGS and RSP live in
    the VMCS; RAX..R15 live in the shadow array, which is indexed the same way. */
@@ -31,6 +31,9 @@
 #define VMCS_GUEST_EFER    0x2806
 #define VMCS_EXC_BITMAP    0x4004
 #define VMCS_ACTIVITY      0x4826
+#define VMCS_ENTRY_INTR_INFO 0x4016
+#define VMCS_ENTRY_EXC_ERR   0x4018
+#define VMCS_ENTRY_INSTR_LEN 0x401a
 /* #DB (1) and #AC (17) are always intercepted: delivered to a guest that
    keeps re-raising them, they loop inside the CPU with no instruction
    boundary, so no interrupt could ever force an exit. */
@@ -68,6 +71,9 @@ struct hvf_vcpu {
     uint64_t        cr2;            /* not a VMCS field: carried by hand */
     /* Valid between vmcs_enter and vmcs_leave. */
     boolean_t       saved_intr;
+    /* The last run returned for a kick without entering the guest; these
+       stand in for the exit fields. See synth_host_intr_exit. */
+    uint32_t        synth, synth_idt, synth_err, synth_len;
     uint64_t        prev_vmcs;
 };
 
@@ -137,6 +143,11 @@ static inline struct hvf_vcpu *hvf_vcpu_get(struct hvf_vm *vm, uint32_t vcpu) {
 /* hvf_vmx.c */
 int  hvf_vmcs_enter(struct hvf_vcpu *v);
 void hvf_vmcs_leave(struct hvf_vcpu *v);
+
+/* hvf_run.c */
+void hvf_kick_reset(uint32_t vcpu);
+/* 1 and *val set if the field is one a kick-only return stands in for. */
+int  hvf_synth_read(struct hvf_vcpu *v, uint32_t field, uint64_t *val);
 
 /* hvf_ctl.c */
 int  hvf_field_is_kext_owned(uint32_t field);
