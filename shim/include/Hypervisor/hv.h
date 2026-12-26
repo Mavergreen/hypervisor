@@ -12,6 +12,7 @@ typedef mach_error_t hv_return_t;
 #define HV_BAD_ARGUMENT  ((hv_return_t)0xfae94003)
 #define HV_NO_RESOURCES  ((hv_return_t)0xfae94005)
 #define HV_NO_DEVICE     ((hv_return_t)0xfae94006)
+#define HV_DENIED        ((hv_return_t)0xfae94007)
 #define HV_UNSUPPORTED   ((hv_return_t)0xfae9400f)
 
 typedef unsigned    hv_vcpuid_t;

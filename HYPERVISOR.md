@@ -339,16 +339,40 @@ Decided 2026-12-25; see the measurements under "reference implementations".
 - **RESOLVED (corrected 2026-12-25) — reference implementations.** NVMM for
   ring-0 mechanism, `host_vmxon` for VMXON, xhyve and QEMU as consumers, `vdhh`
   as QEMU's lineage. xhyve is not a donor.
-- **Does QEMU 11 `--enable-hvf` build and link on 10.9 against a stub
-  framework?** OPEN. First task in the plan.
+- **RESOLVED 2026-12-26 — QEMU 11 `--enable-hvf` builds and links on 10.9
+  against the stub framework, with no QEMU source patch for HVF.** Measured on
+  the MacPro6,1 (10.9.5) with pkgsrc `emulators/qemu` 11.1.4 and its gcc 10.5,
+  the stub `Hypervisor.framework` copied to `/Library/Frameworks`:
+  - `env CONFIGURE_ARGS=--enable-hvf bmake WRKOBJDIR=/private/var/tmp/hvf-qemu-obj configure`
+    printed `Run-time dependency appleframeworks found: YES (Hypervisor)` and
+    `HVF support : YES`. No `-F` flag was needed, for meson, clang or gcc.
+  - First compile failed on six names QEMU takes from Apple's headers and does
+    not define itself: `HV_DENIED`, `VMX_REASON_VMCALL`, `CPU_BASED_TSC_OFFSET`,
+    `CPU_BASED2_RDTSCP`, `CPU_BASED2_INVPCID`, `CPU_BASED2_XSAVES_XRSTORS`.
+    Added to the shim's `hv.h` and `hv_vmx.h`; nothing else was missing.
+  - `ninja qemu-system-x86_64` then exited 0. `nm -u qemu-system-x86_64 | grep _hv_`
+    lists 20 symbols; `comm -23` against the shim's exports prints nothing.
+    `qemu-system-x86_64 -accel help` prints `tcg` and `hvf`.
+    `-accel hvf` with no kext stops at
+    `Error: ret = HV_NO_DEVICE (0xfae94006, at ../accel/hvf/hvf-all.c:221)`.
+  - Not HVF: the same tree fails on this host without `-Wa,-q`, because gcc
+    hands AVX, `pclmulqdq` and `xgetbv` to the old system assembler
+    (`no such instruction`). `as -q` (clang's assembler) accepts them. The
+    build above appended `-Wa,-q` in its private compiler-wrapper config. The
+    installed 11.1.3nb4 was built some other way; that is a pkgsrc matter.
+  - The stub was removed from `/Library/Frameworks` afterwards, so an ordinary
+    QEMU rebuild does not pick up HVF by accident (meson enables it on sight).
 - **What does Apple's HVF report and preset on Ivy Bridge?** OPEN. Needs the
   oracle run on the i7-3720QM under 10.10–10.15.
-- **Does Fusion 8.5.10 expose VMX, EPT and unrestricted guest to a 10.9 guest
-  with `vhv.enable = "TRUE"`?** VMX: RESOLVED, yes. Measured 2026-12-25 in the
-  `hvfdev` guest (10.9.5 13F34, built by `tools/devvm.sh`):
+- **RESOLVED 2026-12-26 — Fusion 8.5.10 exposes VMX, EPT and unrestricted
+  guest to a 10.9 guest with `vhv.enable = "TRUE"`.** Measured in the `hvfdev`
+  guest (10.9.5 13F34, built by `tools/devvm.sh`):
   `sysctl machdep.cpu.features | tr ' ' '\n' | grep -x -E 'VMX|VMM'` prints
-  `VMX` and `VMM`. EPT and unrestricted guest: still OPEN; they are only
-  visible in capability MSRs, which need ring 0 (plan Task 5).
+  `VMX` and `VMM`. With the kext loaded there, `host_vmxon(FALSE)` returns
+  `VMX_OK`, and the probe's assertions "PINBASED cap comes from hardware" and
+  "EPT and unrestricted guest are available" (secondary-control allowed-1 bits
+  1 and 7, MSR `0x48b`) pass. VMCLEAR, VMPTRLD, VMPTRST, VMREAD and VMWRITE on
+  a kext-allocated VMCS work there too.
 - **How tightly `mavericks-docker` wires in Fusion's device/network model** vs.
   treating the runner as swappable — decides whether a QEMU-hvf swap is a small
   `components/` change or a deeper run-path rework. **STILL OPEN — attempted, not
