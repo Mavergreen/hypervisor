@@ -1,4 +1,4 @@
-.PHONY: all shim kext probe load unload test clean
+.PHONY: all shim kext probe load unload test clean install-framework
 
 # HVF_VMX_IMPL selects the kext's VMX core: mock or real.
 HVF_VMX_IMPL ?= mock
@@ -25,6 +25,11 @@ load: kext
 
 unload:
 	-sudo kextunload -b com.schmonz.hvf
+
+# For clients built against /Library/Frameworks/Hypervisor.framework (QEMU).
+install-framework: shim
+	sudo rm -rf /Library/Frameworks/Hypervisor.framework
+	sudo cp -R shim/Hypervisor.framework /Library/Frameworks/
 
 # Full cycle: rebuild everything, reload kext, run the probe harness.
 test: all unload load

@@ -302,11 +302,13 @@ static uint32_t reg_vmcs_field(uint32_t reg) {
     default:         return 0;
     }
 }
-/* Where a register lives when it is not in the VMCS; NULL for CR1, DR4, DR5
-   and anything not yet supported. */
+/* Where a register lives when it is not in the VMCS; NULL for CR1 and
+   anything not yet supported. DR4 and DR5 are other names for DR6 and DR7
+   on a real CPU; here they are two values QEMU stores and reads back. */
 static uint64_t *reg_slot(struct hvf_vcpu *v, uint32_t reg) {
     if (reg >= REG_RAX && reg <= REG_R15) return &v->gpr[reg];
     if (reg >= REG_DR0 && reg <= REG_DR3) return &v->dr[reg - REG_DR0];
+    if (reg == REG_DR4 || reg == REG_DR5) return &v->dr45[reg - REG_DR4];
     switch (reg) {
     case REG_CR2: return &v->cr2;
     case REG_DR6: return &v->dr6;

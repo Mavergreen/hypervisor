@@ -24,6 +24,7 @@ static const struct { hv_x86_reg_t reg; const char *name; uint64_t val; } regs[]
     { HV_X86_CR3, "CR3", 0x16000 }, { HV_X86_CR4, "CR4", 0x2020 },
     { HV_X86_DR0, "DR0", 0x17000 }, { HV_X86_DR1, "DR1", 0x18000 },
     { HV_X86_DR2, "DR2", 0x19000 }, { HV_X86_DR3, "DR3", 0x1a000 },
+    { HV_X86_DR4, "DR4", 0x1b000 }, { HV_X86_DR5, "DR5", 0x1c000 },   /* QEMU writes them */
     { HV_X86_DR6, "DR6", 0xffff0ff1 }, { HV_X86_DR7, "DR7", 0x401 },
     { HV_X86_TPR, "TPR", 0x50 },
 };
@@ -54,10 +55,8 @@ void t_regs(void) {
     CHECK(1, msg);
     if (!oracle) {
         CHECK(!OK(hv_vcpu_write_register(t.vcpu, HV_X86_CR1, 0))
-              && !OK(hv_vcpu_write_register(t.vcpu, HV_X86_DR4, 0))
-              && !OK(hv_vcpu_write_register(t.vcpu, HV_X86_DR5, 0))
               && !OK(hv_vcpu_read_register(t.vcpu, HV_X86_CR1, &v)),
-              "regs: CR1, DR4 and DR5 are refused");
+              "regs: CR1 is refused");
         CHECK(OK(hv_vcpu_write_register(t.vcpu, HV_X86_DR6, 0))
               && OK(hv_vcpu_read_register(t.vcpu, HV_X86_DR6, &v)) && v == 0xffff0ff0,
               "regs: DR6 keeps its fixed bits");

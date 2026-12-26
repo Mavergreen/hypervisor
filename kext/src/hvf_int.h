@@ -30,6 +30,8 @@
 #define REG_CR4    40
 #define REG_DR0    41
 #define REG_DR3    44
+#define REG_DR4    45
+#define REG_DR5    46
 #define REG_DR6    47
 #define REG_DR7    48
 #define REG_TPR    49
@@ -89,6 +91,7 @@ struct hvf_vcpu {
     boolean_t       saved_intr;
     /* Debug registers the guest owns between entries. DR7 is in the VMCS. */
     uint64_t        dr[4], dr6;
+    uint64_t        dr45[2];        /* DR4, DR5: kept for the client, never loaded */
     uint64_t        tpr;            /* kept for the client until Task 8 */
     uint64_t        exec_abs;       /* mach absolute time spent in the guest */
     /* The last run returned for a kick without entering the guest; these
