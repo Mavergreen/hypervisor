@@ -269,6 +269,9 @@ Mavericks natively). It is the most "you"-shaped demonstration of the HVF payoff
   APIs). Domain of the Wowfunhappy Mach-O wrapper + avxemu, not virtualization.
 - **New macOS *guest* versions.** HVF makes 10.6–10.8 Intel guests *faster*; it
   doesn't make later macOS bootable under the VMM.
+  (Questioned 2026-12-26: QEMU boots modern macOS on other hosts, so the
+  limit here is likely the CPU, not the VMM. Ivy Bridge lacks AVX2. See the
+  Sequoia spike in `.superpowers/QUEUE.md` and roadmap item 10.)
 - **ARM / Apple Silicon guests.** x86 host, x86 HVF. ARM guests only under slow
   TCG; arm64 macOS guests categorically off the table.
 - **AVX-dependent *native* Mavericks binaries.** avxemu's job; a VM doesn't help
@@ -302,6 +305,51 @@ Gating question for the whole edifice: **does step 1 work?**
 
 **Answer so far (2026-12-26): yes under nested VT-x, not yet tried on metal.**
 See "Open items" for the measurement.
+
+## Roadmap after the walking skeleton (maintainer's order, 2026-12-26)
+
+Each numbered item is its own design and plan, brainstormed when its turn
+comes. Later items are queued in `.superpowers/QUEUE.md`.
+
+1. **Slice 2:** QEMU boots Linux to a serial shell, one vCPU, in the dev guest
+   (spec and plan dated 2026-12-26).
+2. **Useful guest:** disk and network. Networking is QEMU's user-mode stack at
+   first; see "Networking" below.
+3. **Metal check 1** on the MacPro6,1, with the Apple-HVF oracle run in the
+   same sitting.
+4. **NetBSD accelerated guest**, the early payoff; quaude running in it is the
+   demonstration. One vCPU and modest speed are enough.
+5. **Speed** (keeping the VMCS loaded, VMRESUME), then **metal check 2**.
+6. **Several vCPUs**, then **metal check 3**.
+7. **Docker on our HVF**, replacing Fusion under `mavericks-docker`: the
+   general-purpose, proven milestone.
+8. **Packer and Vagrant products** for Mavericks hosts.
+9. **Mavericks-hosted Mavericks VMs**, alongside the Linux-hosted infra.
+10. **Modern x86 macOS guests** beyond what Fusion 8 can run.
+
+Items 9 and 10 extend `packer-plugin-macosx`; they do not start over. That
+plugin already builds Mavericks, Snow Leopard and Mojave boxes for QEMU, with
+its boot gate, host profiles, decisions and open questions written down
+(`mavergreen-packer-plugin-macosx`: `README.md`, `docs/host-profile.md`,
+`docs/decisions/`, `docs/open-questions.md`, `docs/prior-art.md`). The work
+here is a Mavericks host platform for it, with `-accel hvf` where it uses KVM.
+
+Unplaced: shipping the kext and framework as a Mavergreen `.pkg`; a vmnet for
+Mavericks.
+
+### Networking on a 10.9 host
+
+- `vmnet.framework` is 10.10 and later (Apple's documentation lists macOS
+  10.10+), so QEMU's `vmnet-*` backends are unavailable on 10.9.
+- No reimplementation or backport of vmnet for 10.9 was found (two web
+  searches, 2026-12-26; not exhaustive).
+- Available now: QEMU user-mode networking with port forwards.
+- Available with a dependency: a tap device. AquaTransport already installs
+  tuntaposx's `tap.pkg` (`packaging/tap.pkg`; its AirDrop helper uses
+  `/dev/tap0`), so a product here can require AquaTransport's tap rather than
+  ship its own. It installs tap only, not tun. UNVERIFIED: QEMU's `-netdev
+  tap` against tuntaposx on 10.9, and sharing the tap devices with
+  AquaTransport's helper.
 
 ## Relation to NVMM, and the alternatives set aside
 
