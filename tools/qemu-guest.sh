@@ -8,7 +8,8 @@
 #       guest's ~/hvf/shim; tools/guesttest.sh puts it there), with the real
 #       kext loaded. Prints QEMU's stdout, then its stderr on stderr. Stops
 #       QEMU after TIMEOUT seconds, or as soon as its output matches the
-#       extended regular expression in $UNTIL.
+#       extended regular expression in $UNTIL. When the output first matches
+#       $AFTER, types $SEND (no single quotes in it) and a newline.
 set -eu
 cd "$(dirname "$0")/.."
 SRC=${QEMU_SRC:-/private/var/tmp/hvf-qemu-obj/emulators/qemu/work.ultimate-hat/qemu-11.1.4}
@@ -54,17 +55,20 @@ run)
   for a in "$@"; do args="$args '$(printf %s "$a" | sed "s/'/'\\\\''/g")'"; done
   tools/devvm.sh ssh "
     kextstat | grep -q com.schmonz.hvf || (cd ~/hvf && make load HVF_VMX_IMPL=real >/dev/null 2>&1)
-    cd ~/qemu && rm -f out err
-    sudo env DYLD_FRAMEWORK_PATH=\$HOME/hvf/shim sh -c 'echo \$\$ > pid; exec ./qemu-system-x86_64 -L . \"\$@\" > out 2> err' qemu $args &
-    n=0
+    cd ~/qemu && rm -f out err in && mkfifo in && exec 3<>in
+    sudo env DYLD_FRAMEWORK_PATH=\$HOME/hvf/shim sh -c 'echo \$\$ > pid; exec ./qemu-system-x86_64 -L . \"\$@\" < in > out 2> err' qemu $args &
+    n=0; sent=; how='timed out'
     while [ \$n -lt $t ]; do
       sleep 1; n=\$((n + 1))
-      sudo kill -0 \$(cat pid) 2>/dev/null || break
-      [ -n '${UNTIL:-}' ] && grep -E -q '${UNTIL:-}' out && break
+      sudo kill -0 \$(cat pid) 2>/dev/null || { how=exited; break; }
+      if [ -z \"\$sent\" ] && [ -n '${AFTER:-}' ] && grep -E -q '${AFTER:-}' out; then
+        printf '%s\n' '${SEND:-}' >&3; sent=1
+      fi
+      [ -n '${UNTIL:-}' ] && grep -E -q '${UNTIL:-}' out && { how='matched'; break; }
     done
     sudo kill \$(cat pid) 2>/dev/null; wait
-    cat out; cat err >&2" 2>&1 | grep -v -e 'store now, decrypt later' -e 'pq.html' || true
+    cat out; cat err >&2; echo \"qemu-guest: \$how after \$n s\" >&2" 2>&1 | grep -v -e 'WARNING: connection is not' -e 'store now, decrypt later' -e 'pq.html' || true
   ;;
 *)
-  sed -n 2,11p "$0" >&2; exit 2 ;;
+  sed -n 2,13p "$0" >&2; exit 2 ;;
 esac
