@@ -100,6 +100,13 @@ void guest_state_long(hv_vcpuid_t vcpu, uint64_t cr3) {
     vmw(vcpu, 0x4012, cap2ctrl(centry, 1u << 9));   /* entry: IA-32e mode guest */
 }
 
+void long_tables(void *mem) {
+    char *m = mem;
+    *(uint64_t *)(m + 0x1000) = 0x2000 | 3;     /* PML4[0] -> PDPT */
+    *(uint64_t *)(m + 0x2000) = 0x3000 | 3;     /* PDPT[0] -> PD */
+    *(uint64_t *)(m + 0x3000) = 0x83;           /* PD[0]: 2 MiB page at 0 */
+}
+
 uint64_t run_to_exit(hv_vcpuid_t vcpu) {
     uint64_t reason = 0;
     for (int n = 0; n < 10000; n++) {

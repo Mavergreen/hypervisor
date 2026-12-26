@@ -38,6 +38,10 @@ void guest_state_real(hv_vcpuid_t vcpu);      /* 16-bit real mode */
 void guest_state_prot32(hv_vcpuid_t vcpu);    /* flat 32-bit protected mode, paging off */
 void guest_state_long(hv_vcpuid_t vcpu, uint64_t cr3);  /* 64-bit mode, paging through cr3 */
 
+/* Page tables for guest_state_long at GPA 0x1000 to 0x3fff of mem: the first
+   2 MiB mapped onto itself. Pass 0x1000 as cr3. */
+void long_tables(void *mem);
+
 /* Runs until an exit that is not a host interrupt. Returns the exit reason
    field, or ~0 if the run call itself failed. */
 uint64_t run_to_exit(hv_vcpuid_t vcpu);
@@ -59,6 +63,7 @@ void t_mem(void);
 void t_regs(void);
 void t_long(void);
 void t_fpu(void);
+void t_irq(void);
 int  spin_forever(void);
 
 #endif

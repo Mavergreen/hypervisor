@@ -40,9 +40,7 @@ void t_long(void) {
           && OK(hv_vcpu_create(&vcpu, HV_VCPU_DEFAULT)) && OK(hv_vm_map(mem, 0, MEMSZ, RWX));
     CHECK(up, "long: VM with 64 KiB at GPA 0");
     if (!up) { hv_vm_destroy(); return; }
-    *(uint64_t *)(mem + 0x1000) = 0x2000 | 3;           /* PML4[0] -> PDPT */
-    *(uint64_t *)(mem + 0x2000) = 0x3000 | 3;           /* PDPT[0] -> PD */
-    *(uint64_t *)(mem + 0x3000) = 0x83;                 /* PD[0]: 2 MiB page at 0 */
+    long_tables(mem);
     guest_load(mem + CODE, guest_long_start, guest_long_end);
     guest_state_long(vcpu, 0x1000);
     hv_vcpu_write_register(vcpu, HV_X86_RSP, 0x8000);

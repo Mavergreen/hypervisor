@@ -311,6 +311,9 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     bad |= vmx_vmread(VMCS_EXC_BITMAP, &excbm);
     bad |= vmx_vmwrite(VMCS_EXC_BITMAP, excbm | EXC_BITMAP_FORCED);
     bad |= vmx_vmwrite(VMCS_MSR_BITMAP, v->msr_bitmap.pa);
+    /* The field exists only where the TPR shadow does; without the shadow
+       nothing reads it. */
+    (void)vmx_vmwrite(VMCS_VAPIC_PAGE, v->vapic.pa);
     bad |= vmx_vmwrite(0x201a, eptp);       /* EPT pointer */
     bad |= vmx_vmwrite(0x2800, ~0ull);      /* VMCS link pointer: none */
     bad |= vmx_vmwrite(0x400a, 0);          /* CR3-target count */

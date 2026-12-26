@@ -238,6 +238,10 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         hvf_vmcs_leave(v);
         if (hvf_msr_init(v)) { hvf_page_free(&v->vmcs); return 1; }
         if (hvf_fpu_init(v)) { hvf_msr_fini(v); hvf_page_free(&v->vmcs); return 1; }
+        if (hvf_page_alloc(&v->vapic)) {
+            hvf_fpu_fini(v); hvf_msr_fini(v); hvf_page_free(&v->vmcs);
+            return 1;
+        }
         v->used = 1;
         *vcpuid = i;
         return 0;
@@ -251,6 +255,7 @@ void hvf_vmx_vcpu_destroy(struct hvf_vm *vm, uint32_t vcpu) {
     hvf_page_free(&v->vmcs);
     hvf_msr_fini(v);
     hvf_fpu_fini(v);
+    hvf_page_free(&v->vapic);
     v->used = 0;
 }
 
@@ -269,13 +274,10 @@ int hvf_vmx_vmcs_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t
 int hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t val) {
     struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);
     int fail;
-    uint32_t must1 = 0, may1 = 0;
-    int ctl;
     if (!v) return 1;
     if (hvf_field_is_kext_owned(field)) return 0;
-    ctl = hvf_ctl_limits(field, &must1, &may1);
-    if (ctl > 0) return 1;
-    if (ctl == 0) val = ((uint32_t)val & may1) | must1;
+    if (hvf_ctl_clamp(field, &val)) return 1;
+    if (field == VMCS_TPR_THRESHOLD) val &= 0xf;    /* the rest must be 0 */
     /* Only active (0) and HLT (1). In shutdown and wait-for-SIPI the CPU
        ignores the interrupts that are the host's only way back. */
     if (field == VMCS_ACTIVITY && val > 1) return 1;
@@ -317,7 +319,6 @@ static uint64_t *reg_slot(struct hvf_vcpu *v, uint32_t reg) {
     switch (reg) {
     case REG_CR2: return &v->cr2;
     case REG_DR6: return &v->dr6;
-    case REG_TPR: return &v->tpr;
     case REG_XCR0: return &v->xcr0;
     default:      return NULL;
     }
@@ -328,6 +329,7 @@ int hvf_vmx_reg_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t *v
     uint64_t *slot;
     if (!v) return 1;
     if (field) return hvf_vmx_vmcs_read(vm, vcpu, field, val);
+    if (reg == REG_TPR) { *val = ((uint8_t *)v->vapic.va)[VAPIC_TPR]; return 0; }
     slot = reg_slot(v, reg);
     if (!slot) return 1;
     *val = *slot;
@@ -339,6 +341,11 @@ int hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t v
     uint64_t *slot;
     if (!v) return 1;
     if (field) return hvf_vmx_vmcs_write(vm, vcpu, field, val);
+    if (reg == REG_TPR) {
+        if (val > 0xff) return 1;
+        ((uint8_t *)v->vapic.va)[VAPIC_TPR] = (uint8_t)val;
+        return 0;
+    }
     slot = reg_slot(v, reg);
     if (!slot) return 1;
     /* DR6 is loaded into the CPU's own register before entry, in the kernel

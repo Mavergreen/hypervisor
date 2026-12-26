@@ -14,6 +14,7 @@ int hvf_field_is_kext_owned(uint32_t field) {
     case 0x2000: case 0x2002:                          /* I/O bitmaps A, B */
     case 0x2004:                                       /* MSR bitmap */
     case 0x2006: case 0x2008: case 0x200a:             /* MSR store/load areas */
+    case 0x2012:                                       /* virtual-APIC page */
     case 0x201a:                                       /* EPT pointer */
     case 0x2800:                                       /* VMCS link pointer */
         return 1;
@@ -35,18 +36,20 @@ struct ctl_rule { uint32_t field, cap, on, efer, client, efer_client; };
 static const struct ctl_rule ctl_rules[] = {
     /* pin: external-interrupt and NMI exiting; client: virtual NMIs */
     { VMCS_PIN_CTLS, 0, (1u << 0) | (1u << 3), 0, (1u << 5), 0 },
-    /* primary: MWAIT, RDPMC, CR8 load/store, unconditional I/O and MONITOR
-       exiting, MSR bitmaps (the kext's own page, hvf_msr.c), secondary
-       controls. MOV-DR exiting (23) is off for everyone: the debug registers
-       are switched around each entry instead. Use-I/O-bitmaps (25) and TPR
-       shadow (21) stay off, so all port I/O exits.
+    /* primary: MWAIT, RDPMC, unconditional I/O and MONITOR exiting, MSR
+       bitmaps (the kext's own page, hvf_msr.c), secondary controls. MOV-DR exiting (23) is off for everyone: the debug registers
+       are switched around each entry instead. Use-I/O-bitmaps (25) stays
+       off, so all port I/O exits. CR8 accesses exit (19, 20) or, with the
+       TPR shadow (21), go to the vcpu's virtual-APIC page: see ctl_clamp.
        client: interrupt window, TSC offsetting, HLT, INVLPG, RDTSC, CR3
-       load/store, NMI window, monitor trap flag, PAUSE. */
+       load/store, CR8 load/store, TPR shadow, NMI window, monitor trap
+       flag, PAUSE. */
     { VMCS_PROC_CTLS, 1,
-      (1u << 10) | (1u << 11) | (1u << 19) | (1u << 20) | (1u << 24)
+      (1u << 10) | (1u << 11) | (1u << 24)
       | (1u << 28) | (1u << 29) | (1u << 31), 0,
       (1u << 2) | (1u << 3) | (1u << 7) | (1u << 9) | (1u << 12) | (1u << 15)
-      | (1u << 16) | (1u << 22) | (1u << 27) | (1u << 30), 0 },
+      | (1u << 16) | (1u << 19) | (1u << 20) | (1u << 21) | (1u << 22) | (1u << 27)
+      | (1u << 30), 0 },
     /* secondary: EPT, unrestricted guest (QEMU starts its guest in real mode
        and never asks for it). client: descriptor-table exiting, RDTSCP,
        WBINVD exiting, RDRAND exiting, INVPCID, RDSEED exiting. */
@@ -101,20 +104,36 @@ static const struct ctl_rule *ctl_rule_for(uint32_t field) {
     return NULL;
 }
 
-/* Caller has the VMCS loaded. Re-clamps every control field, including ones
-   the client never wrote. */
-int hvf_ctl_limits(uint32_t field, uint32_t *must1, uint32_t *may1) {
-    const struct ctl_rule *r = ctl_rule_for(field);
-    return r ? ctl_limits(r, must1, may1) : -1;
+/* Without the TPR shadow a guest's MOV to CR8 must exit: otherwise it sets
+   the host CPU's own task priority, and holds off the host's interrupts. */
+#define PROC_CR8_EXITS  ((1u << 19) | (1u << 20))
+#define PROC_TPR_SHADOW (1u << 21)
+
+static int ctl_clamp(const struct ctl_rule *r, uint64_t *val) {
+    uint32_t must1, may1, v;
+    if (ctl_limits(r, &must1, &may1)) return 1;
+    v = ((uint32_t)*val & may1) | must1;
+    if (r->field == VMCS_PROC_CTLS && !(v & PROC_TPR_SHADOW)) {
+        if ((may1 & PROC_CR8_EXITS) != PROC_CR8_EXITS) return 1;
+        v |= PROC_CR8_EXITS;
+    }
+    *val = v;
+    return 0;
 }
 
+int hvf_ctl_clamp(uint32_t field, uint64_t *val) {
+    const struct ctl_rule *r = ctl_rule_for(field);
+    return r ? ctl_clamp(r, val) : 0;
+}
+
+/* Caller has the VMCS loaded. Re-clamps every control field, including ones
+   the client never wrote. */
 int hvf_ctl_apply_all(void) {
     for (unsigned i = 0; i < HVF_NCTL; i++) {
-        uint32_t must1, may1;
         uint64_t v = 0;
-        if (ctl_limits(&ctl_rules[i], &must1, &may1)) return 1;
         if (vmx_vmread(ctl_rules[i].field, &v)) return 1;
-        if (vmx_vmwrite(ctl_rules[i].field, ((uint32_t)v & may1) | must1)) return 1;
+        if (ctl_clamp(&ctl_rules[i], &v)) return 1;
+        if (vmx_vmwrite(ctl_rules[i].field, v)) return 1;
     }
     return 0;
 }

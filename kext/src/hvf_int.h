@@ -88,6 +88,9 @@
 #define MSR_TSC                0x10
 #define VMCS_TSC_OFFSET        0x2010
 #define VMCS_MSR_BITMAP        0x2004
+#define VMCS_VAPIC_PAGE        0x2012
+#define VMCS_TPR_THRESHOLD     0x401c
+#define VAPIC_TPR              0x80
 #define HVF_NSWMSR             6
 
 struct hvf_vcpu {
@@ -111,7 +114,9 @@ struct hvf_vcpu {
     /* Debug registers the guest owns between entries. DR7 is in the VMCS. */
     uint64_t        dr[4], dr6;
     uint64_t        dr45[2];        /* DR4, DR5: kept for the client, never loaded */
-    uint64_t        tpr;            /* kept for the client until Task 8 */
+    /* The virtual-APIC page. Only the task priority, the byte at 0x80, is
+       used: with the TPR shadow, CR8 accesses go there. */
+    struct hvf_page vapic;
     uint64_t        exec_abs;       /* mach absolute time spent in the guest */
     /* The last run returned for a kick without entering the guest; these
        stand in for the exit fields. See synth_host_intr_exit. */
@@ -214,9 +219,10 @@ int  hvf_fpu_host_restore(struct hvf_vcpu *v);
 
 /* hvf_ctl.c */
 int  hvf_field_is_kext_owned(uint32_t field);
-/* Limits for one control field. 0: ok. 1: the CPU lacks a control the host's
-   safety needs. -1: field is not a control field (must1/may1 untouched). */
-int  hvf_ctl_limits(uint32_t field, uint32_t *must1, uint32_t *may1);
+/* Makes *val a value this kext will program for a control field; any other
+   field is left alone. Non-zero if the CPU lacks a control the host's safety
+   needs. */
+int  hvf_ctl_clamp(uint32_t field, uint64_t *val);
 int  hvf_ctl_apply_all(void);      /* caller has the VMCS loaded */
 int  hvf_ctl_has_efer(void);
 
