@@ -493,6 +493,22 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   entering the guest; an event that was due for injection is then reported as
   cut short (IDT-vectoring information) and withdrawn, as the CPU itself
   would have done had the interrupt landed on the entry.
+- **QEMU 11.1.4 `-accel hvf` runs SeaBIOS under our kext and framework.
+  MEASURED in the dev guest, 2026-12-26.** `tests/qemu-banner.sh hvf`, which
+  runs `qemu-system-x86_64 -L . -accel hvf -machine pc -m 64 -smp 1 -display
+  none -serial none -monitor none -chardev stdio,id=dbg -device
+  isa-debugcon,iobase=0x402,chardev=dbg -bios bios-256k.bin`, printed
+  `SeaBIOS (version rel-1.17.0-0-gb52ca86e094d-prebuilt.qemu.org)` five times
+  out of five. SeaBIOS writes to debug port 0x402, not the serial port. QEMU
+  is unpatched. What it needed that the design had not listed:
+  - `HV_X86_DR4` and `HV_X86_DR5` must be writable. QEMU stores both and
+    aborts, with no message, if any register write fails.
+  - "Unrestricted guest" must be on without being asked for. QEMU starts its
+    vcpu in real mode and never requests that control; without it every entry
+    fails with exit reason 0x80000021. So Apple's framework presumably sets
+    it (UNVERIFIED; the oracle run can tell).
+  - All of extended state and XCR0 before the first entry
+    (`hv_vcpu_write_fpstate` with a 4096-byte area).
 - **Guest memory. MEASURED in the dev guest, 2026-12-26.** Mapping wires the
   client's pages for as long as they are mapped; a probe iteration that maps,
   uses, partly unmaps and releases 256 MiB takes about 0.3 s (300 iterations

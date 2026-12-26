@@ -104,6 +104,9 @@ void t_skeleton(int dump) {
     if (!mock) CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PROCBASED2, &cap2))
           && ((cap2 >> 32) & (1u << 1)) && ((cap2 >> 32) & (1u << 7)),
           "EPT and unrestricted guest are available");
+    if (!oracle && !mock)
+        CHECK((cap2 & (1u << 7)) != 0,
+              "unrestricted guest is on without being asked for (QEMU starts in real mode and does not ask)");
 
     void *guest_page = NULL;
     CHECK(posix_memalign(&guest_page, 0x1000, 0x1000) == 0, "alloc guest page");

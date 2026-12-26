@@ -47,10 +47,11 @@ static const struct ctl_rule ctl_rules[] = {
       | (1u << 28) | (1u << 29) | (1u << 31), 0,
       (1u << 2) | (1u << 3) | (1u << 7) | (1u << 9) | (1u << 12) | (1u << 15)
       | (1u << 16) | (1u << 22) | (1u << 27) | (1u << 30), 0 },
-    /* secondary: EPT. client: descriptor-table exiting, RDTSCP, WBINVD
-       exiting, unrestricted guest, RDRAND exiting, INVPCID, RDSEED exiting. */
-    { VMCS_PROC2_CTLS, 2, (1u << 1), 0,
-      (1u << 2) | (1u << 3) | (1u << 6) | (1u << 7) | (1u << 11) | (1u << 12) | (1u << 16), 0 },
+    /* secondary: EPT, unrestricted guest (QEMU starts its guest in real mode
+       and never asks for it). client: descriptor-table exiting, RDTSCP,
+       WBINVD exiting, RDRAND exiting, INVPCID, RDSEED exiting. */
+    { VMCS_PROC2_CTLS, 2, (1u << 1) | (1u << 7), 0,
+      (1u << 2) | (1u << 3) | (1u << 6) | (1u << 11) | (1u << 12) | (1u << 16), 0 },
     /* entry: load debug controls (the guest's DR0 to DR3 are loaded, so its
        DR7 must be too, never the host's); load IA32_EFER. client, only on a
        CPU with the EFER controls: IA-32e mode guest (bit 9). The MSRs a
