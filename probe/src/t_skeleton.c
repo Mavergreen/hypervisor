@@ -61,10 +61,11 @@ void t_skeleton(int dump) {
         if (fd2 >= 0) close(fd2);
         /* In activity state 3 (wait-for-SIPI) nothing can interrupt the guest. */
         CHECK(!OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x4826, 3)), "activity state 3 is refused");
-        /* Unintercepted #DB (1) or #AC (17) can loop in the CPU forever. */
+        /* Unintercepted #DB (1) or #AC (17) can loop in the CPU forever;
+           a machine check (18) is the host's to handle. */
         CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x4004, 0))
-              && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x4004, &v)) && (v & 0x20002) == 0x20002,
-              "exception bitmap keeps #DB and #AC");
+              && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x4004, &v)) && (v & 0x60002) == 0x60002,
+              "exception bitmap keeps #DB, #AC and #MC");
         /* No KERNEL_GS_BASE switch yet, so no 64-bit guests. */
         CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_ENTRY, &v)) && ((v >> 32) & (1u << 9)),
               "IA-32e guest entry is offered");

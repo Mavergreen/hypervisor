@@ -8,6 +8,7 @@ struct hvf_dtr { uint16_t limit; uint64_t base; } __attribute__((packed));
     uint64_t v; __asm__ __volatile__("mov %%cr" #n ", %0" : "=r"(v)); return v; }
 RD_CR(0) RD_CR(2) RD_CR(3) RD_CR(4)
 static inline void wr_cr2(uint64_t v) { __asm__ __volatile__("mov %0, %%cr2" : : "r"(v)); }
+static inline void wr_cr0(uint64_t v) { __asm__ __volatile__("mov %0, %%cr0" : : "r"(v)); }
 #define RW_DR(n) static inline uint64_t rd_dr##n(void) { \
     uint64_t v; __asm__ __volatile__("mov %%dr" #n ", %0" : "=r"(v)); return v; } \
 static inline void wr_dr##n(uint64_t v) { __asm__ __volatile__("mov %0, %%dr" #n : : "r"(v)); }
@@ -160,6 +161,7 @@ static const char *const host_item_name[] = {
 };
 /* The items from "EFER" on are MSRs, in this order. */
 #define HVF_HOST_FIRST_MSR 23
+#define HVF_HOST_CR0 12
 static const uint32_t host_item_msr[] = {
     MSR_EFER, MSR_FS_BASE, MSR_GS_BASE, MSR_KERNEL_GS_BASE,
     MSR_SYSENTER_CS, MSR_SYSENTER_ESP, MSR_SYSENTER_EIP, MSR_STAR, MSR_LSTAR, MSR_CSTAR,
@@ -254,7 +256,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     struct hvf_dtr gdtr, idtr;
     uint16_t ldtr, ds, es, fs, gs;
     uint64_t dr7, debugctl, eptp, reason = 0, qual = 0, info = 0, err = 0;
-    uint64_t invept_type, activity = 0, excbm = 0, host_cr2;
+    uint64_t invept_type, activity = 0, excbm = 0, cr0 = 0, cr0mask = 0, host_cr2;
     uint64_t host_dr[4], host_dr6, t0;
     struct host_snap before, after;
     uint32_t tr_limit;
@@ -310,6 +312,10 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     bad |= activity > 1;
     bad |= vmx_vmread(VMCS_EXC_BITMAP, &excbm);
     bad |= vmx_vmwrite(VMCS_EXC_BITMAP, excbm | EXC_BITMAP_FORCED);
+    bad |= vmx_vmread(VMCS_CR0_MASK, &cr0mask);
+    bad |= vmx_vmwrite(VMCS_CR0_MASK, cr0mask | CR0_NW_CD);
+    bad |= vmx_vmread(VMCS_GUEST_CR0, &cr0);
+    bad |= vmx_vmwrite(VMCS_GUEST_CR0, cr0 & ~CR0_NW_CD);
     bad |= vmx_vmwrite(VMCS_MSR_BITMAP, v->msr_bitmap.pa);
     /* The field exists only where the TPR shadow does; without the shadow
        nothing reads it. */
@@ -386,7 +392,10 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
             /* A bug in this kext, reported below. An MSR left wrong is
                fatal as soon as interrupts are on (the next system call
                goes to the guest's LSTAR), so put those back from the
-               snapshot; the report then gets out. */
+               snapshot; the report then gets out. CR0 likewise: with its
+               CD bit set this CPU would run without caches from here on. */
+            if (before.item[HVF_HOST_CR0] != after.item[HVF_HOST_CR0])
+                wr_cr0(before.item[HVF_HOST_CR0]);
             for (unsigned i = HVF_HOST_FIRST_MSR; i < HVF_NHOST; i++)
                 if (before.item[i] != after.item[i]
                     && (host_item_msr[i - HVF_HOST_FIRST_MSR] != MSR_TSC_AUX || hvf_has_rdtscp()))

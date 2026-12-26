@@ -1,4 +1,5 @@
 #include "harness.h"
+#include <mach/mach_time.h>
 
 int failures = 0, oracle = 0, mock = 0, quiet = 0, soak = 0;
 
@@ -12,6 +13,12 @@ const struct segfields seg_fields[8] = {
     {0x80c, 0x6812, 0x480c, 0x4820},   /* LDTR */
     {0x80e, 0x6814, 0x480e, 0x4822},   /* TR */
 };
+
+double ms_since(uint64_t t0) {
+    mach_timebase_info_data_t tb;
+    if (!tb.denom) mach_timebase_info(&tb);
+    return (double)(mach_absolute_time() - t0) * tb.numer / tb.denom / 1e6;
+}
 
 void guest_load(void *page, const void *start, const void *end) {
     memcpy(page, start, (size_t)((const char *)end - (const char *)start));

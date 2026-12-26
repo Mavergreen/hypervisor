@@ -160,7 +160,8 @@ static int flags_to_perms(uint32_t flags, uint32_t *perms) {
     return 0;
 }
 static int gpa_range_bad(uint64_t gpa, uint64_t size) {
-    return !size || ((gpa | size) & 0xfff) || gpa + size < gpa;
+    return !size || ((gpa | size) & 0xfff) || gpa + size < gpa
+        || gpa + size > (1ull << 48);
 }
 
 int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
@@ -169,7 +170,7 @@ int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
     uint32_t perms = 0;
     uint64_t done = 0;
     if (!vm || task != current_task() || gpa_range_bad(gpa, size) || (uva & 0xfff)) return 1;
-    if (gpa + size > (1ull << 48) || flags_to_perms(flags, &perms)) return 1;
+    if (flags_to_perms(flags, &perms)) return 1;
     /* Everything that can fail for want of memory comes before the old
        mapping is touched. */
     r = range_new(uva, gpa, size);
@@ -207,8 +208,13 @@ int hvf_vmx_vm_protect(struct hvf_vm *vm, uint64_t gpa, uint64_t size, uint32_t 
     uint32_t perms = 0;
     if (!vm || gpa_range_bad(gpa, size) || flags_to_perms(flags, &perms)) return 1;
     lck_rw_lock_exclusive(vm->ept_lock);
-    for (uint64_t off = 0; off < size; off += 0x1000)
-        hvf_ept_protect_page(&vm->ept, gpa + off, perms);
+    /* Only what is mapped: the size is the caller's, and nothing can
+       interrupt this loop. */
+    for (struct hvf_range *r = vm->ranges; r; r = r->next) {
+        uint64_t end = gpa + size, rend = r->gpa + r->size;
+        uint64_t lo = r->gpa > gpa ? r->gpa : gpa, hi = rend < end ? rend : end;
+        for (; lo < hi; lo += 0x1000) hvf_ept_protect_page(&vm->ept, lo, perms);
+    }
     lck_rw_unlock_exclusive(vm->ept_lock);
     return 0;
 }
@@ -282,6 +288,8 @@ int hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_
        ignores the interrupts that are the host's only way back. */
     if (field == VMCS_ACTIVITY && val > 1) return 1;
     if (field == VMCS_EXC_BITMAP) val |= EXC_BITMAP_FORCED;
+    if (field == VMCS_CR0_MASK) val |= CR0_NW_CD;
+    if (field == VMCS_GUEST_CR0) val &= ~CR0_NW_CD;
     if (hvf_vmcs_enter(v)) return 1;
     fail = vmx_vmwrite(field, val);
     hvf_vmcs_leave(v);
@@ -302,7 +310,7 @@ static uint32_t reg_vmcs_field(uint32_t reg) {
     case REG_RIP:    return VMCS_GUEST_RIP;
     case REG_RFLAGS: return VMCS_GUEST_RFLAGS;
     case REG_RSP:    return VMCS_GUEST_RSP;
-    case REG_CR0:    return 0x6800;
+    case REG_CR0:    return VMCS_GUEST_CR0;
     case REG_CR3:    return 0x6802;
     case REG_CR4:    return 0x6804;
     case REG_DR7:    return 0x681a;

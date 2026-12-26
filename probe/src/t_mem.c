@@ -96,6 +96,15 @@ void t_mem(void) {
               "mem: unmap refuses unaligned arguments");
         CHECK(!OK(hv_vm_protect(BASE + 8, 0x1000, RWX)) && !OK(hv_vm_protect(BASE, 0x800, RWX)),
               "mem: protect refuses unaligned arguments");
+        /* The time a protect takes must follow what is mapped, not the size
+           asked for: it cannot be interrupted. */
+        uint64_t p0 = mach_absolute_time();
+        CHECK(OK(hv_vm_protect(0, 1ull << 40, RWX)), "mem: protect a mostly empty 1 TiB");
+        double pms = ms_since(p0);
+        CHECK(pms < PROMPT(100), "mem: that takes under 100 ms (2 s in a soak)");
+        if (pms >= PROMPT(100)) printf("  it took %.3f ms\n", pms);
+        CHECK(!OK(hv_vm_protect(1ull << 48, 0x1000, RWX)) && !OK(hv_vm_unmap(1ull << 48, 0x1000)),
+              "mem: protect and unmap refuse addresses past 48 bits");
     }
 
     /* Unmap under a running vcpu: it must be out of the guest before the
@@ -108,10 +117,8 @@ void t_mem(void) {
     if (pthread_create(&th, NULL, unmapper_main, &u)) { CHECK(0, "mem: thread"); return; }
     uint64_t reason = 0;
     hv_return_t r = hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER);
-    uint64_t done = mach_absolute_time();
+    double ms = u.at ? ms_since(u.at) : -1;
     pthread_join(th, NULL);
-    mach_timebase_info_data_t tb; mach_timebase_info(&tb);
-    double ms = u.at ? (double)(done - u.at) * tb.numer / tb.denom / 1e6 : -1;
     hv_vmx_vcpu_read_vmcs(t.vcpu, 0x4402, &reason);
     CHECK(OK(r) && OK(u.ret) && (reason & 0x8000ffff) == 48,
           "mem: unmap under a running vcpu ends its run with an EPT violation");

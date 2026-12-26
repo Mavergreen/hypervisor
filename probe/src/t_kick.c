@@ -8,11 +8,6 @@
 GUEST(spin);
 GUEST(skeleton);
 
-static double ms_since(uint64_t t0) {
-    static mach_timebase_info_data_t tb;
-    if (!tb.denom) mach_timebase_info(&tb);
-    return (double)(mach_absolute_time() - t0) * tb.numer / tb.denom / 1e6;
-}
 
 struct kicker {
     hv_vcpuid_t vcpu;

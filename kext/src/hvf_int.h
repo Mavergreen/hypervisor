@@ -55,8 +55,15 @@
 #define VMCS_ENTRY_INSTR_LEN 0x401a
 /* #DB (1) and #AC (17) are always intercepted: delivered to a guest that
    keeps re-raising them, they loop inside the CPU with no instruction
-   boundary, so no interrupt could ever force an exit. */
-#define EXC_BITMAP_FORCED  ((1u << 1) | (1u << 17))
+   boundary, so no interrupt could ever force an exit. #MC (18) is the
+   host's to handle, whoever was running. */
+#define EXC_BITMAP_FORCED  ((1u << 1) | (1u << 17) | (1u << 18))
+/* CR0.NW and CD pass through both VM entry and VM exit unchanged, so a guest
+   that set them would leave the host's caches off (measured under Fusion:
+   host CR0 0x80010033 before, 0xc0010033 after). The guest never owns them. */
+#define VMCS_CR0_MASK      0x6000
+#define VMCS_GUEST_CR0     0x6800
+#define CR0_NW_CD          0x60000000ull
 #define VMCS_GUEST_RSP    0x681c
 #define VMCS_GUEST_RIP    0x681e
 #define VMCS_GUEST_RFLAGS 0x6820

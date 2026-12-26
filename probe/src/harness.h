@@ -22,6 +22,8 @@ extern int quiet;    /* repeat runs print failures only */
 extern int soak;
 #define PROMPT(ms) (soak ? 2000 : (ms))
 
+double ms_since(uint64_t t0);    /* t0 from mach_absolute_time() */
+
 #define CHECK(cond, msg) do { \
     if (cond) { if (!quiet) printf("PASS: %s\n", msg); } \
     else { printf("FAIL: %s\n", msg); failures++; } \
