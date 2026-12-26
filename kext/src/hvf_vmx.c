@@ -217,6 +217,7 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         if (v->used) continue;
         memset(v, 0, sizeof(*v));
         hvf_kick_reset(i);          /* a kick meant for the slot's last owner */
+        v->dr6 = DR6_FIXED1;
         if (hvf_page_alloc(&v->vmcs)) return 1;
         /* The region starts with the VMCS revision identifier. */
         *(uint32_t *)v->vmcs.va = (uint32_t)hvf_rdmsr(MSR_VMX_BASIC) & 0x7fffffffu;
@@ -280,32 +281,79 @@ int hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_
     return fail;
 }
 
+/* The guest-state field behind a register, 0 if it is not kept in the VMCS.
+   Indexed from REG_CS: selectors, then the descriptor tables, LDTR and TR. */
+static const uint16_t seg_reg_field[REG_TSS_AR - REG_CS + 1] = {
+    0x0802, 0x0804, 0x0806, 0x0800, 0x0808, 0x080a,     /* CS SS DS ES FS GS */
+    0x6818, 0x4812, 0x6816, 0x4810,                     /* IDT base, limit; GDT base, limit */
+    0x080c, 0x6812, 0x480c, 0x4820,                     /* LDTR, base, limit, access rights */
+    0x080e, 0x6814, 0x480e, 0x4822,                     /* TR, base, limit, access rights */
+};
 static uint32_t reg_vmcs_field(uint32_t reg) {
+    if (reg >= REG_CS && reg <= REG_TSS_AR) return seg_reg_field[reg - REG_CS];
     switch (reg) {
     case REG_RIP:    return VMCS_GUEST_RIP;
     case REG_RFLAGS: return VMCS_GUEST_RFLAGS;
     case REG_RSP:    return VMCS_GUEST_RSP;
+    case REG_CR0:    return 0x6800;
+    case REG_CR3:    return 0x6802;
+    case REG_CR4:    return 0x6804;
+    case REG_DR7:    return 0x681a;
     default:         return 0;
+    }
+}
+/* Where a register lives when it is not in the VMCS; NULL for CR1, DR4, DR5
+   and anything not yet supported. */
+static uint64_t *reg_slot(struct hvf_vcpu *v, uint32_t reg) {
+    if (reg >= REG_RAX && reg <= REG_R15) return &v->gpr[reg];
+    if (reg >= REG_DR0 && reg <= REG_DR3) return &v->dr[reg - REG_DR0];
+    switch (reg) {
+    case REG_CR2: return &v->cr2;
+    case REG_DR6: return &v->dr6;
+    case REG_TPR: return &v->tpr;
+    default:      return NULL;
     }
 }
 int hvf_vmx_reg_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t *val) {
     struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);
     uint32_t field = reg_vmcs_field(reg);
+    uint64_t *slot;
     if (!v) return 1;
     if (field) return hvf_vmx_vmcs_read(vm, vcpu, field, val);
-    if (reg == REG_CR2) { *val = v->cr2; return 0; }
-    if (reg < REG_RAX || reg > REG_R15) return 1;
-    *val = v->gpr[reg];
+    slot = reg_slot(v, reg);
+    if (!slot) return 1;
+    *val = *slot;
     return 0;
 }
 int hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t val) {
     struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);
     uint32_t field = reg_vmcs_field(reg);
+    uint64_t *slot;
     if (!v) return 1;
     if (field) return hvf_vmx_vmcs_write(vm, vcpu, field, val);
-    if (reg == REG_CR2) { v->cr2 = val; return 0; }
-    if (reg < REG_RAX || reg > REG_R15) return 1;
-    v->gpr[reg] = val;
+    slot = reg_slot(v, reg);
+    if (!slot) return 1;
+    /* These are loaded into the CPU's own registers before entry, in the
+       kernel with interrupts off, where a fault is a panic. MOV to DR6
+       faults on a set bit above 31. A non-canonical DR0 to DR3 is refused
+       too: Intel's manual lists no fault for it, but that is not measured. */
+    if (reg == REG_DR6) {
+        if (val >> 32) return 1;
+        val = (val & DR6_WRITABLE) | DR6_FIXED1;
+    }
+    if (reg >= REG_DR0 && reg <= REG_DR3
+        && (uint64_t)((int64_t)(val << 16) >> 16) != val) return 1;
+    *slot = val;
+    return 0;
+}
+
+int hvf_vmx_invalidate_tlb(struct hvf_vm *vm, uint32_t vcpu) {
+    return hvf_vcpu_get(vm, vcpu) ? 0 : 1;
+}
+int hvf_vmx_exec_time(struct hvf_vm *vm, uint32_t vcpu, uint64_t *ns) {
+    struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);
+    if (!v) return 1;
+    absolutetime_to_nanoseconds(v->exec_abs, ns);
     return 0;
 }
 

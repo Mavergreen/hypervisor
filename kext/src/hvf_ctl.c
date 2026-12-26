@@ -35,14 +35,15 @@ struct ctl_rule { uint32_t field, cap, on, efer, client; };
 static const struct ctl_rule ctl_rules[] = {
     /* pin: external-interrupt and NMI exiting; client: virtual NMIs */
     { VMCS_PIN_CTLS, 0, (1u << 0) | (1u << 3), 0, (1u << 5) },
-    /* primary: MWAIT, RDPMC, CR8 load/store, MOV-DR, unconditional I/O and
-       MONITOR exiting, secondary controls. Use-I/O-bitmaps (25), use-MSR-
+    /* primary: MWAIT, RDPMC, CR8 load/store, unconditional I/O and MONITOR
+       exiting, secondary controls. MOV-DR exiting (23) is off for everyone:
+       the debug registers are switched around each entry instead. Use-I/O-bitmaps (25), use-MSR-
        bitmaps (28) and TPR shadow (21) stay off, so all port I/O and every
        RDMSR/WRMSR exits.
        client: interrupt window, TSC offsetting, HLT, INVLPG, RDTSC, CR3
        load/store, NMI window, monitor trap flag, PAUSE. */
     { VMCS_PROC_CTLS, 1,
-      (1u << 10) | (1u << 11) | (1u << 19) | (1u << 20) | (1u << 23) | (1u << 24)
+      (1u << 10) | (1u << 11) | (1u << 19) | (1u << 20) | (1u << 24)
       | (1u << 29) | (1u << 31), 0,
       (1u << 2) | (1u << 3) | (1u << 7) | (1u << 9) | (1u << 12) | (1u << 15)
       | (1u << 16) | (1u << 22) | (1u << 27) | (1u << 30) },
@@ -50,13 +51,14 @@ static const struct ctl_rule ctl_rules[] = {
        exiting, unrestricted guest, RDRAND exiting, INVPCID, RDSEED exiting. */
     { VMCS_PROC2_CTLS, 2, (1u << 1), 0,
       (1u << 2) | (1u << 3) | (1u << 6) | (1u << 7) | (1u << 11) | (1u << 12) | (1u << 16) },
-    /* entry: load IA32_EFER. client: load debug controls. IA-32e mode guest
+    /* entry: load debug controls (the guest's DR0 to DR3 are loaded, so its
+       DR7 must be too, never the host's); load IA32_EFER. IA-32e mode guest
        (bit 9) is withheld until IA32_KERNEL_GS_BASE is switched around entry:
        a 64-bit guest's SWAPGS would otherwise rewrite the caller's. */
-    { VMCS_ENTRY_CTLS, 3, 0, (1u << 15), (1u << 2) },
-    /* exit: host address-space size; save and load IA32_EFER.
-       client: save debug controls. */
-    { VMCS_EXIT_CTLS, 4, (1u << 9), (1u << 20) | (1u << 21), (1u << 2) },
+    { VMCS_ENTRY_CTLS, 3, (1u << 2), (1u << 15), 0 },
+    /* exit: save debug controls; host address-space size; save and load
+       IA32_EFER. */
+    { VMCS_EXIT_CTLS, 4, (1u << 2) | (1u << 9), (1u << 20) | (1u << 21), 0 },
 };
 #define HVF_NCTL (sizeof(ctl_rules) / sizeof(ctl_rules[0]))
 

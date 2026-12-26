@@ -14,6 +14,7 @@
 #include "hvf_mem.h"
 #include <kern/locks.h>
 #include <kern/task.h>
+#include <kern/clock.h>
 /* Indices into Apple's hv_x86_reg_t (shim hv.h). RIP, RFLAGS and RSP live in
    the VMCS; RAX..R15 live in the shadow array, which is indexed the same way. */
 #define REG_RIP    0
@@ -21,7 +22,21 @@
 #define REG_RAX    2
 #define REG_RSP    8
 #define REG_R15    17
+#define REG_CS     18
+#define REG_TSS_AR 35
+#define REG_CR0    36
 #define REG_CR2    38
+#define REG_CR3    39
+#define REG_CR4    40
+#define REG_DR0    41
+#define REG_DR3    44
+#define REG_DR6    47
+#define REG_DR7    48
+#define REG_TPR    49
+/* What MOV to DR6 keeps: B0 to B3, BD, BS, BT. Bits 4 to 11 and 16 to 31
+   read as 1 (bit 16 is RTM's, on CPUs that have it; none of ours does). */
+#define DR6_WRITABLE 0xe00full
+#define DR6_FIXED1   0xffff0ff0ull
 #define HVF_NGPR   (REG_R15 + 1)
 
 #define VMCS_PIN_CTLS      0x4000
@@ -72,6 +87,10 @@ struct hvf_vcpu {
     uint64_t        cr2;            /* not a VMCS field: carried by hand */
     /* Valid between vmcs_enter and vmcs_leave. */
     boolean_t       saved_intr;
+    /* Debug registers the guest owns between entries. DR7 is in the VMCS. */
+    uint64_t        dr[4], dr6;
+    uint64_t        tpr;            /* kept for the client until Task 8 */
+    uint64_t        exec_abs;       /* mach absolute time spent in the guest */
     /* The last run returned for a kick without entering the guest; these
        stand in for the exit fields. See synth_host_intr_exit. */
     uint32_t        synth, synth_idt, synth_err, synth_len;

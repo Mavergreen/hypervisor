@@ -110,6 +110,13 @@ int hvf_vmx_vm_protect(struct hvf_vm *vm, uint64_t gpa, uint64_t size, uint32_t 
     return 0;
 }
 
+int hvf_vmx_invalidate_tlb(struct hvf_vm *vm, uint32_t vcpu) { (void)vm; (void)vcpu; return 0; }
+int hvf_vmx_exec_time(struct hvf_vm *vm, uint32_t vcpu, uint64_t *ns) {
+    (void)vm; (void)vcpu;
+    *ns = 0;
+    return 0;
+}
+
 void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) { (void)vm; (void)vcpu; }
 
 int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,

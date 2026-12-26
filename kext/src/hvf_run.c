@@ -8,14 +8,15 @@ struct hvf_dtr { uint16_t limit; uint64_t base; } __attribute__((packed));
     uint64_t v; __asm__ __volatile__("mov %%cr" #n ", %0" : "=r"(v)); return v; }
 RD_CR(0) RD_CR(2) RD_CR(3) RD_CR(4)
 static inline void wr_cr2(uint64_t v) { __asm__ __volatile__("mov %0, %%cr2" : : "r"(v)); }
-static inline uint64_t rd_dr6(void)  { uint64_t v; __asm__ __volatile__("mov %%dr6, %0" : "=r"(v)); return v; }
+#define RW_DR(n) static inline uint64_t rd_dr##n(void) { \
+    uint64_t v; __asm__ __volatile__("mov %%dr" #n ", %0" : "=r"(v)); return v; } \
+static inline void wr_dr##n(uint64_t v) { __asm__ __volatile__("mov %0, %%dr" #n : : "r"(v)); }
+RW_DR(0) RW_DR(1) RW_DR(2) RW_DR(3) RW_DR(6) RW_DR(7)
 #define RD_SEG(s) static inline uint16_t rd_##s(void) { \
     uint16_t v; __asm__ __volatile__("movw %%" #s ", %0" : "=r"(v)); return v; }
 RD_SEG(cs) RD_SEG(ss) RD_SEG(ds) RD_SEG(es) RD_SEG(fs) RD_SEG(gs)
 static inline uint16_t rd_tr(void)   { uint16_t v; __asm__ __volatile__("str %0"  : "=r"(v)); return v; }
 static inline uint16_t rd_ldtr(void) { uint16_t v; __asm__ __volatile__("sldt %0" : "=r"(v)); return v; }
-static inline uint64_t rd_dr7(void)  { uint64_t v; __asm__ __volatile__("mov %%dr7, %0" : "=r"(v)); return v; }
-static inline void wr_dr7(uint64_t v) { __asm__ __volatile__("mov %0, %%dr7" : : "r"(v)); }
 
 /* int hvf_vmx_enter(uint64_t *gpr)
    gpr is the vcpu's shadow array, indexed by hv_x86_reg_t (slot * 8 below).
@@ -146,7 +147,8 @@ static int host_state_write(void) {
    after the restores. Any difference stops all further entries. */
 static const char *const host_item_name[] = {
     "GDTR base", "GDTR limit", "IDTR base", "IDTR limit", "LDTR", "TR",
-    "CS", "SS", "DS", "ES", "FS", "GS", "CR0", "CR2", "CR3", "CR4", "DR6", "DR7",
+    "CS", "SS", "DS", "ES", "FS", "GS", "CR0", "CR2", "CR3", "CR4",
+    "DR0", "DR1", "DR2", "DR3", "DR6", "DR7",
     "EFER", "FS base", "GS base", "KERNEL_GS base",
     "SYSENTER_CS", "SYSENTER_ESP", "SYSENTER_EIP", "STAR", "LSTAR", "DEBUGCTL",
 };
@@ -163,6 +165,7 @@ static void host_snap_take(struct host_snap *h) {
     *p++ = rd_cs(); *p++ = rd_ss(); *p++ = rd_ds(); *p++ = rd_es();
     *p++ = rd_fs(); *p++ = rd_gs();
     *p++ = rd_cr0(); *p++ = rd_cr2(); *p++ = rd_cr3(); *p++ = rd_cr4();
+    *p++ = rd_dr0(); *p++ = rd_dr1(); *p++ = rd_dr2(); *p++ = rd_dr3();
     *p++ = rd_dr6(); *p++ = rd_dr7();
     *p++ = hvf_rdmsr(MSR_EFER);
     *p++ = hvf_rdmsr(MSR_FS_BASE); *p++ = hvf_rdmsr(MSR_GS_BASE);
@@ -234,6 +237,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     uint16_t ldtr, ds, es, fs, gs;
     uint64_t dr7, debugctl, eptp, reason = 0, qual = 0, info = 0, err = 0;
     uint64_t invept_type, activity = 0, excbm = 0, efer = 0, host_cr2;
+    uint64_t host_dr[4], host_dr6, t0;
     struct host_snap before, after;
     uint32_t tr_limit;
     int bad = 0, fail, differ = -1;
@@ -318,11 +322,29 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     host_snap_take(&before);
     host_cr2 = rd_cr2();
     wr_cr2(v->cr2);
+    /* The guest reads and writes DR0 to DR3 and DR6 without exiting. DR7
+       comes from the VMCS on entry and is 0x400 after the exit, so the
+       host's breakpoints are off while the guest's addresses are loaded. */
+    host_dr[0] = rd_dr0(); host_dr[1] = rd_dr1(); host_dr[2] = rd_dr2(); host_dr[3] = rd_dr3();
+    host_dr6 = rd_dr6();
+    wr_dr7(0x400);
+    wr_dr0(v->dr[0]); wr_dr1(v->dr[1]); wr_dr2(v->dr[2]); wr_dr3(v->dr[3]);
+    wr_dr6(v->dr6);
+    t0 = mach_absolute_time();
 
     fail = hvf_vmx_enter(v->gpr);
 
-    if (!fail) { v->cr2 = rd_cr2(); v->synth = 0; }
+    if (!fail) {
+        v->exec_abs += mach_absolute_time() - t0;
+        v->cr2 = rd_cr2();
+        v->dr[0] = rd_dr0(); v->dr[1] = rd_dr1(); v->dr[2] = rd_dr2(); v->dr[3] = rd_dr3();
+        v->dr6 = rd_dr6();
+        v->synth = 0;
+    }
     wr_cr2(host_cr2);
+    wr_dr0(host_dr[0]); wr_dr1(host_dr[1]); wr_dr2(host_dr[2]); wr_dr3(host_dr[3]);
+    wr_dr6(host_dr6);
+    if (fail) wr_dr7(dr7);
 
     if (!fail) {
         __asm__ __volatile__("lgdt %0" : : "m"(gdtr));

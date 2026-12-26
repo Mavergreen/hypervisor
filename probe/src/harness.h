@@ -55,6 +55,7 @@ void t_skeleton(int dump);
 void t_prot32(void);
 void t_kick(void);
 void t_mem(void);
+void t_regs(void);
 int  spin_forever(void);
 
 #endif

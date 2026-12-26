@@ -139,6 +139,12 @@ static int hvf_ioctl_vcpu(u_long cmd, caddr_t data) {
         struct hvf_vmcs_args *a = (struct hvf_vmcs_args *)data;
         return hvf_vmx_vmcs_write(g_vm, a->vcpu, a->field, a->value) ? EINVAL : 0;
     }
+    case HVF_IOC_INVALIDATE_TLB:
+        return hvf_vmx_invalidate_tlb(g_vm, ((struct hvf_vcpu_args *)data)->vcpu) ? EINVAL : 0;
+    case HVF_IOC_EXEC_TIME: {
+        struct hvf_reg_args *a = (struct hvf_reg_args *)data;
+        return hvf_vmx_exec_time(g_vm, a->vcpu, &a->value) ? EINVAL : 0;
+    }
     case HVF_IOC_VCPU_RUN: {
         struct hvf_run_args *a = (struct hvf_run_args *)data;
         if (g_dying[a->vcpu]) return EIO;
@@ -167,7 +173,7 @@ static int hvf_ioctl(dev_t dev, u_long cmd, caddr_t data, int fflag, proc_t p) {
         return 0;
     case HVF_IOC_REG_READ: case HVF_IOC_REG_WRITE:
     case HVF_IOC_VMCS_READ: case HVF_IOC_VMCS_WRITE:
-    case HVF_IOC_VCPU_RUN:
+    case HVF_IOC_VCPU_RUN: case HVF_IOC_INVALIDATE_TLB: case HVF_IOC_EXEC_TIME:
         vcpu = *(uint32_t *)data;       /* every one of these starts with the vcpu */
         if (vcpu >= HVF_MAX_VCPU) return EINVAL;
         lck_mtx_lock(g_vcpu_lock[vcpu]);

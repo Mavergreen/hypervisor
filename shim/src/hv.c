@@ -142,6 +142,24 @@ hv_return_t hv_vcpu_interrupt(hv_vcpuid_t *vcpus, unsigned int vcpu_count) {
     return r;
 }
 
+hv_return_t hv_vcpu_invalidate_tlb(hv_vcpuid_t vcpu) {
+    struct hvf_vcpu_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu;
+    return do_ioctl(HVF_IOC_INVALIDATE_TLB, &a);
+}
+
+/* Nothing is cached on this side: every write goes straight to the kext. */
+hv_return_t hv_vcpu_flush(hv_vcpuid_t vcpu) {
+    (void)vcpu;
+    return g_fd >= 0 ? HV_SUCCESS : HV_ERROR;
+}
+
+hv_return_t hv_vcpu_get_exec_time(hv_vcpuid_t vcpu, uint64_t *time) {
+    struct hvf_reg_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu;
+    hv_return_t r = do_ioctl(HVF_IOC_EXEC_TIME, &a);
+    if (r == HV_SUCCESS) *time = a.value;
+    return r;
+}
+
 /* Not implemented in this slice. Present so HVF clients link. */
 #define UNSUP(decl) hv_return_t decl { return HV_UNSUPPORTED; }
 #define U __attribute__((unused))
@@ -151,7 +169,4 @@ UNSUP(hv_vcpu_write_fpstate(U hv_vcpuid_t vcpu, U void *buffer, U size_t size))
 UNSUP(hv_vcpu_enable_native_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U bool enable))
 UNSUP(hv_vcpu_read_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U uint64_t *value))
 UNSUP(hv_vcpu_write_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U uint64_t value))
-UNSUP(hv_vcpu_flush(U hv_vcpuid_t vcpu))
-UNSUP(hv_vcpu_invalidate_tlb(U hv_vcpuid_t vcpu))
-UNSUP(hv_vcpu_get_exec_time(U hv_vcpuid_t vcpu, U uint64_t *time))
 UNSUP(hv_vmx_vcpu_set_apic_address(U hv_vcpuid_t vcpu, U hv_gpaddr_t gpa))

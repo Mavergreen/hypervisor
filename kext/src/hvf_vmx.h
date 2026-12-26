@@ -27,6 +27,11 @@ int  hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64
 int  hvf_vmx_cap_read(uint32_t field, uint64_t *val);
 struct hvf_rawcaps;
 int  hvf_vmx_raw_caps(struct hvf_rawcaps *out);
+/* Translations are flushed before every entry as it is, so this only checks
+   the vcpu. */
+int  hvf_vmx_invalidate_tlb(struct hvf_vm *vm, uint32_t vcpu);
+/* Nanoseconds the vcpu has spent between VM entry and VM exit. */
+int  hvf_vmx_exec_time(struct hvf_vm *vm, uint32_t vcpu, uint64_t *ns);
 /* reenter and *kicked: see struct hvf_run_args. */
 int  hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,
                       uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked);

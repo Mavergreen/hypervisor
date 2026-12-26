@@ -41,6 +41,8 @@ struct hvf_rawcaps { uint64_t msr[18]; uint32_t cpuid1_ecx, cpuid7_ebx; uint64_t
 #define HVF_IOC_VM_UNMAP     _IOW('h', 12, struct hvf_map_args)   /* uva, flags ignored */
 #define HVF_IOC_VM_PROTECT   _IOW('h', 13, struct hvf_map_args)   /* uva ignored */
 #define HVF_IOC_VCPU_KICK    _IOW('h', 14, struct hvf_vcpu_args)
+#define HVF_IOC_INVALIDATE_TLB _IOW('h', 20, struct hvf_vcpu_args)
+#define HVF_IOC_EXEC_TIME    _IOWR('h', 21, struct hvf_reg_args)   /* value: nanoseconds */
 #define HVF_IOC_RAW_CAPS     _IOR('h', 22, struct hvf_rawcaps)
 
 #endif /* HVF_IOCTL_H */
