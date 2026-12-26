@@ -41,7 +41,12 @@ static struct counts counts_read(void) {
     return c;
 }
 
+/* Kicks once the guest has been entered: on a busy machine the thread that
+   runs the vcpu may not have got that far after any fixed time. */
+static uint64_t entries_before;
 static void *kick_later(void *arg) {
+    int ok = 1;
+    for (int i = 0; i < 5000 && ok && num("entries", &ok) == entries_before; i++) usleep(1000);
     usleep(quiet ? 20000 : 200000);
     hv_vcpu_interrupt(arg, 1);
     return NULL;
@@ -79,13 +84,19 @@ void t_count(void) {
     CHECK(b.kicks - a.kicks == 1 && b.running == a.running, "count: a kick of an idle vcpu");
     hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER);     /* uses that kick up */
 
+    /* Every kick counts once and ends the run. It may still land between two
+       run calls, which the framework makes one after the other; not each time. */
     guest_load(t.page, guest_spin_start, guest_spin_end);
-    hv_vcpu_write_register(t.vcpu, HV_X86_RIP, 0x1000);
-    a = counts_read();
-    if (pthread_create(&th, NULL, kick_later, &t.vcpu)) { CHECK(0, "count: thread"); testvm_close(&t); return; }
-    hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER);
-    pthread_join(th, NULL);
-    b = counts_read();
+    for (int i = 0; i < 5; i++) {
+        hv_vcpu_write_register(t.vcpu, HV_X86_RIP, 0x1000);
+        a = counts_read();
+        entries_before = a.entries;
+        if (pthread_create(&th, NULL, kick_later, &t.vcpu)) { CHECK(0, "count: thread"); testvm_close(&t); return; }
+        hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER);
+        pthread_join(th, NULL);
+        b = counts_read();
+        if (b.kicks - a.kicks != 1 || b.running != a.running) break;
+    }
     CHECK(b.kicks - a.kicks == 1 && b.running - a.running == 1, "count: a kick of a running vcpu");
     if (!quiet) {
         CHECK(b.total - a.total < 100000000, "count: time spent in the guest is not interrupts-off time");
