@@ -1,0 +1,6 @@
+# SHA-256, file, where it comes from. "gen:KEY:SIZE" is SIZE zero bytes put
+# through openssl enc -aes-128-ctr with that key and a zero IV.
+898a1dbca84095f8d154feb34c190d2e7d0c158057bf4013b41b666212d57352 alpine-virt-3.25.1-x86_64.iso https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-virt-3.25.1-x86_64.iso
+2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6 lua-5.4.9.tar.gz https://www.lua.org/ftp/lua-5.4.9.tar.gz
+b7bb900ee3408777724334998cca7df76937d4e3b64f3dcb03b36c662f53ed0f data.img gen:00000000000000000000000000000001:268435456
+995133cf9750dc1cc76546050af59161cfd0a0208ddf543c3cc1308cf69c2bba big.bin gen:00000000000000000000000000000002:134217728
