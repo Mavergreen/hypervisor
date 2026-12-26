@@ -304,7 +304,8 @@ Mavericks natively). It is the most "you"-shaped demonstration of the HVF payoff
 Gating question for the whole edifice: **does step 1 work?**
 
 **Answer so far (2026-12-26): yes under nested VT-x, not yet tried on metal.**
-See "Open items" for the measurement.
+Unpatched QEMU 11.1.4 with `-accel hvf` boots Linux to a shell there. See
+"Open items" for the measurements and for what only metal can answer.
 
 ## Roadmap after the walking skeleton (maintainer's order, 2026-12-26)
 
@@ -551,6 +552,41 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   (65617 before, 65913 spinning, 65612 after), kext unloads. What Apple's
   framework does at a deadline other than forever is UNVERIFIED; ours returns
   exit reason 1.
+- **Slice 2 under stress. MEASURED in the dev guest, 2026-12-26.**
+  - `tests/qemu-kill.sh`: QEMU killed with `SIGKILL` 3, 8 and 15 s into a
+    boot; each time the kext unloaded and reloaded and the next boot reached
+    the shell. `tests/unload-busy.sh` and `tests/kill-running.sh` pass, and
+    the mock kext prints `ALL PASS`.
+  - With one `yes` per guest CPU, `tests/fpu-soak.sh 10000`: `ALL PASS (10000
+    iterations, memory test on every tenth)` in 35 min 39 s, at commit
+    `6524df0`. Another process repeated a floating-point computation
+    throughout: 4599 times, 0 wrong. No kext warnings; 66041 pages wired
+    afterwards.
+  - Time limits in the probe are strict on a single run and 2 s when it
+    iterates. With no VM running, a plain spinning thread in this guest lost
+    the CPU for up to 330.7 ms under that load, and 230.1 ms without it.
+  - Restores seen to matter, by leaving each out: DR0, KERNEL_GS base, LSTAR,
+    extended state and CR0.TS each made the kext's own check fire.
+  - Neither VM entry nor VM exit changes CR0.CD and NW, so a guest could turn
+    the host's caches off: with the client's CR0 mask at 0, `host CR0 was
+    0x80010033 before VM entry and 0xc0010033 after`. The kext now owns both
+    bits. QEMU's own mask covers them (`target/i386/hvf/vmx.h`).
+- **OPEN: what only metal check 1 can answer.** All UNVERIFIED; everything
+  above ran on Fusion's emulated VT-x, which may accept what a CPU rejects.
+  - Every host-state restore on a real CPU: DR0-DR3, DR6, DR7, STAR, LSTAR,
+    CSTAR, FMASK, KERNEL_GS base, TSC_AUX, XCR0, extended state, CR0.TS, CR0.CD.
+  - Loading a non-canonical DR0-DR3. Under Fusion a guest's `mov` of 1<<63 to
+    DR0 did not fault, nor did the kext's own reload of it. If a real CPU
+    faults there, the host panics. Try the guest's `mov` first.
+  - Whether the INVEPT before entry is needed (no test here fails without it).
+  - How long a kick takes on 12 CPUs, most of them idle, where the next host
+    interrupt may be further away.
+  - The size of the host's XSAVE area against the 4096 bytes the kext allows.
+  - Running beside `vmx86` while Fusion has a VM up.
+  - A host NMI or machine check that arrives while the guest runs.
+  - A guest's WRMSR of STAR with any of bits 31:0 set, with STAR handed to the
+    guest. The kext refuses such a value from the client but reloads one the
+    guest wrote.
 - **How tightly `mavericks-docker` wires in Fusion's device/network model** vs.
   treating the runner as swappable — decides whether a QEMU-hvf swap is a small
   `components/` change or a deeper run-path rework. **STILL OPEN — attempted, not
