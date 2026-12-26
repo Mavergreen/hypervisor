@@ -12,6 +12,7 @@
 
 #include "hvf_vmx.h"
 #include "hvf_ioctl.h"
+#include "hvf_count.h"
 
 /* Locks, in the order they are taken:
    g_vm_lock      creating and destroying the VM and its vcpus, and mapping.
@@ -246,6 +247,7 @@ kern_return_t hvf_start(kmod_info_t *ki, void *d) {
     if (!g_lock || !g_vm_lock) goto fail_lock;
     for (i = 0; i < HVF_MAX_VCPU; i++) if (!g_vcpu_lock[i]) goto fail_lock;
     if (hvf_vmx_global_init() != 0) goto fail_lock;
+    hvf_count_init();
     g_major = cdevsw_add(-1, &hvf_cdevsw);
     if (g_major < 0) goto fail_vmx;
     g_devfs_node = devfs_make_node(makedev(g_major, 0), DEVFS_CHAR,
@@ -258,6 +260,7 @@ kern_return_t hvf_start(kmod_info_t *ki, void *d) {
     printf("hvf: loaded, /dev/hvf major=%d\n", g_major);
     return KERN_SUCCESS;
 fail_vmx:
+    hvf_count_fini();
     hvf_vmx_global_fini();
 fail_lock:
     locks_free();
@@ -271,6 +274,7 @@ kern_return_t hvf_stop(kmod_info_t *ki, void *d) {
     if (g_open) { lck_mtx_unlock(g_lock); return KERN_FAILURE; }
     g_open = 1;                  /* no new opens from here on */
     lck_mtx_unlock(g_lock);
+    hvf_count_fini();
     /* Close destroyed the VM, and nothing is open to have made another. */
     if (g_devfs_node) { devfs_remove(g_devfs_node); g_devfs_node = NULL; }
     if (g_major >= 0) { cdevsw_remove(g_major, &hvf_cdevsw); g_major = -1; }

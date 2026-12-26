@@ -73,6 +73,7 @@ void t_regs(void);
 void t_long(void);
 void t_fpu(void);
 void t_irq(void);
+void t_count(void);
 int  spin_forever(void);
 int  bad_entries(long n);
 

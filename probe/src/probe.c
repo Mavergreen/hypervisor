@@ -67,6 +67,7 @@ int main(int argc, char **argv) {
         t_long();
         t_fpu();
         t_irq();
+        t_count();
     }
     if (failures) printf("\n%d FAILURE(S) in iteration %ld of %ld\n", failures, done, n);
     else if (n > 1) printf("\nALL PASS (%ld iterations%s)\n", n, n > 100 ? ", memory test on every tenth" : "");

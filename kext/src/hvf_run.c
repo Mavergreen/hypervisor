@@ -214,10 +214,14 @@ static inline uint32_t seg_desc_limit(uint16_t sel) {
 /* One flag per vcpu slot: 0, or 1 once a kick is waiting to be reported.
    Outside any VM so that a kick needs no lock and cannot touch freed memory. */
 static volatile UInt32 hvf_kick_flag[HVF_MAX_VCPU];
+/* Set while a run call is on that slot. Only counted, never acted on. */
+static volatile int hvf_in_run[HVF_MAX_VCPU];
 
 void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) {
     (void)vm;
-    if (vcpu < HVF_MAX_VCPU) (void)OSCompareAndSwap(0, 1, &hvf_kick_flag[vcpu]);
+    if (vcpu >= HVF_MAX_VCPU) return;
+    hvf_count_kick(hvf_in_run[vcpu]);
+    (void)OSCompareAndSwap(0, 1, &hvf_kick_flag[vcpu]);
 }
 void hvf_kick_reset(uint32_t vcpu) {
     if (vcpu < HVF_MAX_VCPU) (void)OSCompareAndSwap(1, 0, &hvf_kick_flag[vcpu]);
@@ -272,7 +276,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     uint16_t ldtr, ds, es, fs, gs;
     uint64_t dr7, debugctl, eptp, reason = 0, qual = 0, info = 0, err = 0;
     uint64_t invept_type, activity = 0, excbm = 0, cr0 = 0, cr0mask = 0, host_cr2;
-    uint64_t host_dr[4], host_dr6, t0;
+    uint64_t host_dr[4], host_dr6, t0, guest_abs = 0;
     struct host_snap before, after;
     uint32_t tr_limit;
     int bad = 0, fail, differ = -1, fpu_differs;
@@ -376,7 +380,8 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     fail = hvf_vmx_enter(v->gpr);
 
     if (!fail) {
-        v->exec_abs += mach_absolute_time() - t0;
+        guest_abs = mach_absolute_time() - t0;
+        v->exec_abs += guest_abs;
         v->cr2 = rd_cr2();
         v->dr[0] = rd_dr0(); v->dr[1] = rd_dr1(); v->dr[2] = rd_dr2(); v->dr[3] = rd_dr3();
         v->dr6 = rd_dr6();
@@ -402,6 +407,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
         host_snap_take(&after);
         for (unsigned i = 0; i < HVF_NHOST; i++)
             if (before.item[i] != after.item[i]) { differ = (int)i; break; }
+        hvf_count_selfcheck();
         if (differ >= 0) {
             hvf_host_damaged = 1;
             /* A bug in this kext, reported below. An MSR left wrong is
@@ -446,6 +452,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     /* Turns interrupts back on, which delivers the external interrupt that
        caused a reason-1 exit. */
     hvf_vmcs_leave(v);
+    if (!fail) hvf_count_entry((uint32_t)reason, v->irqoff_to - v->irqoff_from - guest_abs);
 
     if (fail) {
         if (log_now()) printf("hvf: VMLAUNCH failed, VM-instruction error %llu\n", err);
@@ -480,6 +487,7 @@ static int run_once(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
 
 int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,
                      uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked) {
+    int r;
     *exit_reason = 0;
     *qualification = 0;
     *kicked = HVF_RUN_HOSTINTR;
@@ -488,8 +496,11 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,
     /* Interrupts are on between entries, so the host handles the interrupt
        that ended each one, and may run another thread here. Returning after
        a bounded number lets signals reach the caller. */
+    hvf_in_run[vcpu] = 1;
     for (unsigned n = 0;; n++) {
-        if (run_once(vm, vcpu, n, exit_reason, qualification, kicked)) return 1;
-        if (*exit_reason != 1 || *kicked != HVF_RUN_HOSTINTR || n >= reenter) return 0;
+        r = run_once(vm, vcpu, n, exit_reason, qualification, kicked);
+        if (r || *exit_reason != 1 || *kicked != HVF_RUN_HOSTINTR || n >= reenter) break;
     }
+    hvf_in_run[vcpu] = 0;
+    return r;
 }

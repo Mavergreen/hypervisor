@@ -20,7 +20,7 @@ VMX_SRC = src/hvf_vmx_mock.c
 VMX_OBJ =
 endif
 
-SRC = src/hvf_info.c src/hvf_main.c $(VMX_SRC)
+SRC = src/hvf_info.c src/hvf_main.c src/hvf_count.c $(VMX_SRC)
 CXXKFLAGS = $(filter-out -std=gnu99,$(KFLAGS)) -fno-rtti -fno-exceptions -fapple-kext
 
 # Rebuilt every time: mock and real share one output path.

@@ -6,6 +6,7 @@
 #include "hvf_ioctl.h"
 #include <libkern/OSAtomic.h>
 #include "hvf_ept.h"
+#include "hvf_count.h"
 #include <libkern/libkern.h>
 #include <sys/malloc.h>
 #include <string.h>
@@ -129,6 +130,7 @@ struct hvf_vcpu {
        stand in for the exit fields. See synth_host_intr_exit. */
     uint32_t        synth, synth_idt, synth_err, synth_len;
     uint64_t        prev_vmcs;
+    uint64_t        irqoff_from, irqoff_to;     /* set by vmcs_enter and vmcs_leave */
 };
 
 struct hvf_vm {

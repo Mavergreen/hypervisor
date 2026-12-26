@@ -6,6 +6,7 @@
    No blocking call is allowed between the two. */
 int hvf_vmcs_enter(struct hvf_vcpu *v) {
     v->saved_intr = ml_set_interrupts_enabled(FALSE);
+    v->irqoff_from = mach_absolute_time();
     v->prev_vmcs = vmx_vmptrst();
     if (vmx_vmptrld(v->vmcs.pa)) {
         if (v->prev_vmcs != ~0ull) (void)vmx_vmptrld(v->prev_vmcs);
@@ -17,6 +18,7 @@ int hvf_vmcs_enter(struct hvf_vcpu *v) {
 void hvf_vmcs_leave(struct hvf_vcpu *v) {
     (void)vmx_vmclear(v->vmcs.pa);
     if (v->prev_vmcs != ~0ull) (void)vmx_vmptrld(v->prev_vmcs);
+    v->irqoff_to = mach_absolute_time();
     (void)ml_set_interrupts_enabled(v->saved_intr);
 }
 

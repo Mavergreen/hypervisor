@@ -22,6 +22,7 @@ set -- $w
 d=$(( $2 - $1 )); [ $d -ge 0 ] || d=$(( -d ))
 [ $d -le 100 ] || { echo "suite: wired pages went from $1 to $2 over a probe run"; exit 1; }
 no_warnings
+tools/devvm.sh ssh 'cd ~/hvf && sh tests/count-unload.sh' 2>/dev/null | grep -q '^PASS' || { echo "suite: count-unload failed"; exit 1; }
 # Last, because it puts lines in the kernel log on purpose.
 flood=$(tools/devvm.sh ssh 'cd ~/hvf && sh tests/log-flood.sh' 2>/dev/null | tail -1)
 case $flood in PASS*) ;; *) echo "suite: $flood"; exit 1 ;; esac
