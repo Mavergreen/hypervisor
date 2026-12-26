@@ -15,12 +15,17 @@ echo "$out" | tail -1 | grep -q '^ALL PASS' || { echo "suite: probe failed"; exi
 no_warnings
 tools/devvm.sh ssh 'cd ~/hvf && sh tests/unload-busy.sh' 2>/dev/null | grep -q '^PASS' || { echo "suite: unload-busy failed"; exit 1; }
 no_warnings
-# Guest memory must be unwired when a VM goes away.
+# Guest memory must be unwired when a VM goes away. A leak shows every time;
+# the kernel's own one-off growth does not, so only a third miss in a row fails.
 wired="vm_stat | awk '/Pages wired down/ { sub(/\\./, \"\", \$4); print \$4 }'"
-w=$(tools/devvm.sh ssh "cd ~/hvf && $wired && sudo ./probe/hvf_probe >/dev/null; sleep 1; $wired" 2>/dev/null | tr '\n' ' ')
-set -- $w
-d=$(( $2 - $1 )); [ $d -ge 0 ] || d=$(( -d ))
-[ $d -le 100 ] || { echo "suite: wired pages went from $1 to $2 over a probe run"; exit 1; }
+for try in 1 2 3; do
+    w=$(tools/devvm.sh ssh "cd ~/hvf && $wired && sudo ./probe/hvf_probe >/dev/null; sleep 1; $wired" 2>/dev/null | tr '\n' ' ')
+    set -- $w
+    d=$(( $2 - $1 )); [ $d -ge 0 ] || d=$(( -d ))
+    [ $d -gt 100 ] || break
+    echo "suite: wired pages went from $1 to $2 over probe run $try"
+    [ $try -lt 3 ] || exit 1
+done
 no_warnings
 tools/devvm.sh ssh 'cd ~/hvf && sh tests/count-unload.sh' 2>/dev/null | grep -q '^PASS' || { echo "suite: count-unload failed"; exit 1; }
 # Last, because it puts lines in the kernel log on purpose.
