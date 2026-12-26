@@ -18,5 +18,5 @@ wait $p; rc=$?
 grep -A1 '^FAIL' /tmp/fpu-soak.out
 tail -1 /tmp/fpu-soak.out
 echo "$n computations beside it, $bad wrong"
-sudo dmesg | grep 'hvf:' | grep -v loaded
+sudo dmesg | awk '/hvf: loaded/ { s = ""; next } /hvf:/ && !/loaded/ { s = s $0 "\n" } END { printf "%s", s }'
 [ $rc -eq 0 ] && [ $bad -eq 0 ] && [ $n -ge 2 ] && echo "PASS: fpu soak" || { echo "FAIL: fpu soak"; exit 1; }
