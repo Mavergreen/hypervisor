@@ -30,6 +30,14 @@ int main(void) {
 
     /* capability read returns something */
     CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &v)), "read PINBASED cap");
+    /* The mock reports 0x4d4f434b ("MOCK") as allowed-1; hardware never does. */
+    CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &v))
+          && (v >> 32) != 0 && (v >> 32) != 0x4d4f434b,
+          "PINBASED cap comes from hardware");
+    uint64_t cap2 = 0;
+    CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PROCBASED2, &cap2))
+          && ((cap2 >> 32) & (1u << 1)) && ((cap2 >> 32) & (1u << 7)),
+          "EPT and unrestricted guest are available");
 
     CHECK(OK(hv_vcpu_destroy(vcpu)), "hv_vcpu_destroy");
     CHECK(OK(hv_vm_destroy()), "hv_vm_destroy");
