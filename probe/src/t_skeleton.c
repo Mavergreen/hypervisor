@@ -52,8 +52,8 @@ void t_skeleton(int dump) {
     if (!oracle && !mock) {
         /* SYSCALL in a guest would jump to the host's LSTAR address. */
         CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x2806, 1))
-              && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x2806, &v)) && !(v & 1),
-              "guest EFER.SCE is withheld");
+              && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x2806, &v)) && (v & 1),
+              "guest EFER.SCE can be set");
         hv_vmx_vcpu_write_vmcs(vcpu, 0x2806, 0);
         /* Limits our kext sets to protect its host. Apple's may differ. */
         int fd2 = open("/dev/hvf", O_RDWR);
@@ -66,8 +66,8 @@ void t_skeleton(int dump) {
               && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x4004, &v)) && (v & 0x20002) == 0x20002,
               "exception bitmap keeps #DB and #AC");
         /* No KERNEL_GS_BASE switch yet, so no 64-bit guests. */
-        CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_ENTRY, &v)) && !((v >> 32) & (1u << 9)),
-              "IA-32e guest entry is not offered");
+        CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_ENTRY, &v)) && ((v >> 32) & (1u << 9)),
+              "IA-32e guest entry is offered");
     }
 
     /* GPR round-trip */

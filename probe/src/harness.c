@@ -85,6 +85,21 @@ void guest_state_prot32(hv_vcpuid_t vcpu) {
     vmw(vcpu, 0x6800, 0x21);                        /* CR0: PE, NE */
 }
 
+void guest_state_long(hv_vcpuid_t vcpu, uint64_t cr3) {
+    uint64_t centry = 0;
+    guest_state_common(vcpu);
+    seg_write(vcpu, 0, 0x08, 0xffffffff, 0xa09b);   /* CS: 64-bit code */
+    for (int i = 1; i <= 5; i++) seg_write(vcpu, i, 0x10, 0xffffffff, 0xc093);
+    seg_write(vcpu, 6, 0, 0, 0x10000);              /* LDTR: unusable */
+    seg_write(vcpu, 7, 0, 0xffff, 0x8b);            /* TR: busy 64-bit TSS */
+    vmw(vcpu, 0x6800, 0x80000031);                  /* CR0: PE, ET, NE, PG */
+    vmw(vcpu, 0x6802, cr3);
+    vmw(vcpu, 0x6804, 0x2020);                      /* CR4: PAE, VMXE */
+    vmw(vcpu, 0x2806, 0x500);                       /* EFER: LME, LMA */
+    hv_vmx_read_capability(HV_VMX_CAP_ENTRY, &centry);
+    vmw(vcpu, 0x4012, cap2ctrl(centry, 1u << 9));   /* entry: IA-32e mode guest */
+}
+
 uint64_t run_to_exit(hv_vcpuid_t vcpu) {
     uint64_t reason = 0;
     for (int n = 0; n < 10000; n++) {

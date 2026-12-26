@@ -27,6 +27,13 @@ int  hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64
 int  hvf_vmx_cap_read(uint32_t field, uint64_t *val);
 struct hvf_rawcaps;
 int  hvf_vmx_raw_caps(struct hvf_rawcaps *out);
+/* The MSRs kept for a guest: STAR, LSTAR, CSTAR, FMASK, KERNEL_GS_BASE,
+   TSC_AUX, FS and GS base, SYSENTER_CS/ESP/EIP, EFER and TSC. A value the CPU
+   would fault on, or any other MSR, is refused. "Native" lets the guest read
+   and write one without an exit (TSC: read only; EFER: never). */
+int  hvf_vmx_msr_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t *val);
+int  hvf_vmx_msr_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t val);
+int  hvf_vmx_msr_native(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, int enable);
 /* Translations are flushed before every entry as it is, so this only checks
    the vcpu. */
 int  hvf_vmx_invalidate_tlb(struct hvf_vm *vm, uint32_t vcpu);

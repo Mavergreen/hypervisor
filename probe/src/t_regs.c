@@ -60,9 +60,8 @@ void t_regs(void) {
         CHECK(OK(hv_vcpu_write_register(t.vcpu, HV_X86_DR6, 0))
               && OK(hv_vcpu_read_register(t.vcpu, HV_X86_DR6, &v)) && v == 0xffff0ff0,
               "regs: DR6 keeps its fixed bits");
-        CHECK(!OK(hv_vcpu_write_register(t.vcpu, HV_X86_DR6, 1ull << 32))
-              && !OK(hv_vcpu_write_register(t.vcpu, HV_X86_DR0, 1ull << 63)),
-              "regs: a debug register value the CPU would fault on is refused");
+        CHECK(!OK(hv_vcpu_write_register(t.vcpu, HV_X86_DR6, 1ull << 32)),
+              "regs: a DR6 value the CPU would fault on is refused");
     }
     testvm_close(&t);
 

@@ -117,6 +117,20 @@ int hvf_vmx_exec_time(struct hvf_vm *vm, uint32_t vcpu, uint64_t *ns) {
     return 0;
 }
 
+int hvf_vmx_msr_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t *val) {
+    (void)vm; (void)vcpu; (void)msr;
+    *val = 0;
+    return 0;
+}
+int hvf_vmx_msr_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t val) {
+    (void)vm; (void)vcpu; (void)msr; (void)val;
+    return 0;
+}
+int hvf_vmx_msr_native(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, int enable) {
+    (void)vm; (void)vcpu; (void)msr; (void)enable;
+    return 0;
+}
+
 void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) { (void)vm; (void)vcpu; }
 
 int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,

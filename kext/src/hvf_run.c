@@ -150,9 +150,19 @@ static const char *const host_item_name[] = {
     "CS", "SS", "DS", "ES", "FS", "GS", "CR0", "CR2", "CR3", "CR4",
     "DR0", "DR1", "DR2", "DR3", "DR6", "DR7",
     "EFER", "FS base", "GS base", "KERNEL_GS base",
-    "SYSENTER_CS", "SYSENTER_ESP", "SYSENTER_EIP", "STAR", "LSTAR", "DEBUGCTL",
+    "SYSENTER_CS", "SYSENTER_ESP", "SYSENTER_EIP", "STAR", "LSTAR", "CSTAR",
+    "FMASK", "TSC_AUX", "DEBUGCTL",
+};
+/* The items from "EFER" on are MSRs, in this order. */
+#define HVF_HOST_FIRST_MSR 22
+static const uint32_t host_item_msr[] = {
+    MSR_EFER, MSR_FS_BASE, MSR_GS_BASE, MSR_KERNEL_GS_BASE,
+    MSR_SYSENTER_CS, MSR_SYSENTER_ESP, MSR_SYSENTER_EIP, MSR_STAR, MSR_LSTAR, MSR_CSTAR,
+    MSR_FMASK, MSR_TSC_AUX, MSR_DEBUGCTL,
 };
 #define HVF_NHOST (sizeof(host_item_name) / sizeof(host_item_name[0]))
+_Static_assert(HVF_NHOST - HVF_HOST_FIRST_MSR == sizeof(host_item_msr) / sizeof(host_item_msr[0]),
+               "host_item_msr must match the tail of host_item_name");
 struct host_snap { uint64_t item[HVF_NHOST]; };
 
 static void host_snap_take(struct host_snap *h) {
@@ -173,6 +183,8 @@ static void host_snap_take(struct host_snap *h) {
     *p++ = hvf_rdmsr(MSR_SYSENTER_CS); *p++ = hvf_rdmsr(MSR_SYSENTER_ESP);
     *p++ = hvf_rdmsr(MSR_SYSENTER_EIP);
     *p++ = hvf_rdmsr(MSR_STAR); *p++ = hvf_rdmsr(MSR_LSTAR);
+    *p++ = hvf_rdmsr(MSR_CSTAR); *p++ = hvf_rdmsr(MSR_FMASK);
+    *p++ = hvf_has_rdtscp() ? hvf_rdmsr(MSR_TSC_AUX) : 0;
     *p++ = hvf_rdmsr(MSR_DEBUGCTL);
 }
 
@@ -236,7 +248,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     struct hvf_dtr gdtr, idtr;
     uint16_t ldtr, ds, es, fs, gs;
     uint64_t dr7, debugctl, eptp, reason = 0, qual = 0, info = 0, err = 0;
-    uint64_t invept_type, activity = 0, excbm = 0, efer = 0, host_cr2;
+    uint64_t invept_type, activity = 0, excbm = 0, host_cr2;
     uint64_t host_dr[4], host_dr6, t0;
     struct host_snap before, after;
     uint32_t tr_limit;
@@ -292,10 +304,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     bad |= activity > 1;
     bad |= vmx_vmread(VMCS_EXC_BITMAP, &excbm);
     bad |= vmx_vmwrite(VMCS_EXC_BITMAP, excbm | EXC_BITMAP_FORCED);
-    if (hvf_ctl_has_efer()) {
-        bad |= vmx_vmread(VMCS_GUEST_EFER, &efer);
-        bad |= vmx_vmwrite(VMCS_GUEST_EFER, efer & ~1ull);
-    }
+    bad |= vmx_vmwrite(VMCS_MSR_BITMAP, v->msr_bitmap.pa);
     bad |= vmx_vmwrite(0x201a, eptp);       /* EPT pointer */
     bad |= vmx_vmwrite(0x2800, ~0ull);      /* VMCS link pointer: none */
     bad |= vmx_vmwrite(0x400a, 0);          /* CR3-target count */
@@ -330,6 +339,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     wr_dr7(0x400);
     wr_dr0(v->dr[0]); wr_dr1(v->dr[1]); wr_dr2(v->dr[2]); wr_dr3(v->dr[3]);
     wr_dr6(v->dr6);
+    hvf_msr_guest_load(v);
     t0 = mach_absolute_time();
 
     fail = hvf_vmx_enter(v->gpr);
@@ -344,6 +354,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     wr_cr2(host_cr2);
     wr_dr0(host_dr[0]); wr_dr1(host_dr[1]); wr_dr2(host_dr[2]); wr_dr3(host_dr[3]);
     wr_dr6(host_dr6);
+    hvf_msr_host_restore(v, !fail);
     if (fail) wr_dr7(dr7);
 
     if (!fail) {
@@ -358,7 +369,17 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
         host_snap_take(&after);
         for (unsigned i = 0; i < HVF_NHOST; i++)
             if (before.item[i] != after.item[i]) { differ = (int)i; break; }
-        if (differ >= 0) hvf_host_damaged = 1;
+        if (differ >= 0) {
+            hvf_host_damaged = 1;
+            /* A bug in this kext, reported below. An MSR left wrong is
+               fatal as soon as interrupts are on (the next system call
+               goes to the guest's LSTAR), so put those back from the
+               snapshot; the report then gets out. */
+            for (unsigned i = HVF_HOST_FIRST_MSR; i < HVF_NHOST; i++)
+                if (before.item[i] != after.item[i]
+                    && (host_item_msr[i - HVF_HOST_FIRST_MSR] != MSR_TSC_AUX || hvf_has_rdtscp()))
+                    hvf_wrmsr(host_item_msr[i - HVF_HOST_FIRST_MSR], before.item[i]);
+        }
         (void)vmx_vmread(0x4402, &reason);
         (void)vmx_vmread(0x6400, &qual);
         /* NMI exiting took an NMI meant for the host. Deliver it: valid bit

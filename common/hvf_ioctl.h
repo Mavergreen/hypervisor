@@ -9,6 +9,7 @@ struct hvf_map_args   { uint64_t uva; uint64_t gpa; uint64_t size; uint32_t flag
 struct hvf_vcpu_args  { uint32_t vcpu; uint32_t _pad; };
 struct hvf_reg_args   { uint32_t vcpu; uint32_t reg;   uint64_t value; };
 struct hvf_vmcs_args  { uint32_t vcpu; uint32_t field; uint64_t value; };
+struct hvf_msr_args   { uint32_t vcpu; uint32_t msr;   uint64_t value; };
 struct hvf_cap_args   { uint32_t field; uint32_t _pad; uint64_t value; };
 /* reenter (in): after an exit for a host interrupt, go back into the guest
    up to this many times without returning. 0 returns every exit.
@@ -41,6 +42,9 @@ struct hvf_rawcaps { uint64_t msr[18]; uint32_t cpuid1_ecx, cpuid7_ebx; uint64_t
 #define HVF_IOC_VM_UNMAP     _IOW('h', 12, struct hvf_map_args)   /* uva, flags ignored */
 #define HVF_IOC_VM_PROTECT   _IOW('h', 13, struct hvf_map_args)   /* uva ignored */
 #define HVF_IOC_VCPU_KICK    _IOW('h', 14, struct hvf_vcpu_args)
+#define HVF_IOC_MSR_READ     _IOWR('h', 15, struct hvf_msr_args)
+#define HVF_IOC_MSR_WRITE    _IOW('h', 16, struct hvf_msr_args)
+#define HVF_IOC_MSR_NATIVE   _IOW('h', 17, struct hvf_msr_args)   /* value: enable */
 #define HVF_IOC_INVALIDATE_TLB _IOW('h', 20, struct hvf_vcpu_args)
 #define HVF_IOC_EXEC_TIME    _IOWR('h', 21, struct hvf_reg_args)   /* value: nanoseconds */
 #define HVF_IOC_RAW_CAPS     _IOR('h', 22, struct hvf_rawcaps)

@@ -21,7 +21,7 @@ static hv_return_t ensure_open(void) {
 
 static hv_return_t do_ioctl(unsigned long req, void *arg) {
     if (ioctl(g_fd, req, arg) == 0) return HV_SUCCESS;
-    return errno == EBUSY ? HV_BUSY : HV_ERROR;
+    return errno == EBUSY ? HV_BUSY : errno == EINVAL ? HV_BAD_ARGUMENT : HV_ERROR;
 }
 
 hv_return_t hv_vm_create(hv_vm_options_t flags) {
@@ -160,13 +160,27 @@ hv_return_t hv_vcpu_get_exec_time(hv_vcpuid_t vcpu, uint64_t *time) {
     return r;
 }
 
+hv_return_t hv_vcpu_read_msr(hv_vcpuid_t vcpu, uint32_t msr, uint64_t *value) {
+    struct hvf_msr_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu; a.msr = msr;
+    hv_return_t r = do_ioctl(HVF_IOC_MSR_READ, &a);
+    if (r == HV_SUCCESS) *value = a.value;
+    return r;
+}
+
+hv_return_t hv_vcpu_write_msr(hv_vcpuid_t vcpu, uint32_t msr, uint64_t value) {
+    struct hvf_msr_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu; a.msr = msr; a.value = value;
+    return do_ioctl(HVF_IOC_MSR_WRITE, &a);
+}
+
+hv_return_t hv_vcpu_enable_native_msr(hv_vcpuid_t vcpu, uint32_t msr, bool enable) {
+    struct hvf_msr_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu; a.msr = msr; a.value = enable;
+    return do_ioctl(HVF_IOC_MSR_NATIVE, &a);
+}
+
 /* Not implemented in this slice. Present so HVF clients link. */
 #define UNSUP(decl) hv_return_t decl { return HV_UNSUPPORTED; }
 #define U __attribute__((unused))
 UNSUP(hv_vm_sync_tsc(U uint64_t tsc))
 UNSUP(hv_vcpu_read_fpstate(U hv_vcpuid_t vcpu, U void *buffer, U size_t size))
 UNSUP(hv_vcpu_write_fpstate(U hv_vcpuid_t vcpu, U void *buffer, U size_t size))
-UNSUP(hv_vcpu_enable_native_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U bool enable))
-UNSUP(hv_vcpu_read_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U uint64_t *value))
-UNSUP(hv_vcpu_write_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U uint64_t value))
 UNSUP(hv_vmx_vcpu_set_apic_address(U hv_vcpuid_t vcpu, U hv_gpaddr_t gpa))

@@ -232,6 +232,7 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         if (hvf_vmcs_enter(v)) { hvf_page_free(&v->vmcs); return 1; }
         (void)vmx_vmwrite(VMCS_GUEST_EFER, 0);
         hvf_vmcs_leave(v);
+        if (hvf_msr_init(v)) { hvf_page_free(&v->vmcs); return 1; }
         v->used = 1;
         *vcpuid = i;
         return 0;
@@ -243,6 +244,7 @@ void hvf_vmx_vcpu_destroy(struct hvf_vm *vm, uint32_t vcpu) {
     if (!v) return;
     /* Every path leaves the VMCS clear, so the page is free to go. */
     hvf_page_free(&v->vmcs);
+    hvf_msr_fini(v);
     v->used = 0;
 }
 
@@ -272,9 +274,6 @@ int hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_
        ignores the interrupts that are the host's only way back. */
     if (field == VMCS_ACTIVITY && val > 1) return 1;
     if (field == VMCS_EXC_BITMAP) val |= EXC_BITMAP_FORCED;
-    /* STAR and LSTAR are not switched, so a guest SYSCALL would use the
-       host's. With SCE clear it is #UD in the guest instead. */
-    if (field == VMCS_GUEST_EFER) val &= ~1ull;
     if (hvf_vmcs_enter(v)) return 1;
     fail = vmx_vmwrite(field, val);
     hvf_vmcs_leave(v);
@@ -335,16 +334,14 @@ int hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t v
     if (field) return hvf_vmx_vmcs_write(vm, vcpu, field, val);
     slot = reg_slot(v, reg);
     if (!slot) return 1;
-    /* These are loaded into the CPU's own registers before entry, in the
-       kernel with interrupts off, where a fault is a panic. MOV to DR6
-       faults on a set bit above 31. A non-canonical DR0 to DR3 is refused
-       too: Intel's manual lists no fault for it, but that is not measured. */
+    /* DR6 is loaded into the CPU's own register before entry, in the kernel
+       with interrupts off, where a fault is a panic: MOV to DR6 faults on a
+       set bit above 31. DR0 to DR3 take any value (measured: a guest's MOV
+       of 1 << 63 to DR0 is accepted, and so is the kext's reload of it). */
     if (reg == REG_DR6) {
         if (val >> 32) return 1;
         val = (val & DR6_WRITABLE) | DR6_FIXED1;
     }
-    if (reg >= REG_DR0 && reg <= REG_DR3
-        && (uint64_t)((int64_t)(val << 16) >> 16) != val) return 1;
     *slot = val;
     return 0;
 }

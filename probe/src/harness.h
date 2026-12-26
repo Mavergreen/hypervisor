@@ -36,6 +36,7 @@ uint32_t cap2ctrl(uint64_t cap, uint32_t want);
    general registers are the caller's. */
 void guest_state_real(hv_vcpuid_t vcpu);      /* 16-bit real mode */
 void guest_state_prot32(hv_vcpuid_t vcpu);    /* flat 32-bit protected mode, paging off */
+void guest_state_long(hv_vcpuid_t vcpu, uint64_t cr3);  /* 64-bit mode, paging through cr3 */
 
 /* Runs until an exit that is not a host interrupt. Returns the exit reason
    field, or ~0 if the run call itself failed. */
@@ -56,6 +57,7 @@ void t_prot32(void);
 void t_kick(void);
 void t_mem(void);
 void t_regs(void);
+void t_long(void);
 int  spin_forever(void);
 
 #endif

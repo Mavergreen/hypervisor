@@ -81,6 +81,13 @@
 #define MSR_FS_BASE            0xc0000100
 #define MSR_GS_BASE            0xc0000101
 #define MSR_KERNEL_GS_BASE     0xc0000102
+#define MSR_CSTAR              0xc0000083
+#define MSR_FMASK              0xc0000084
+#define MSR_TSC_AUX            0xc0000103
+#define MSR_TSC                0x10
+#define VMCS_TSC_OFFSET        0x2010
+#define VMCS_MSR_BITMAP        0x2004
+#define HVF_NSWMSR             6
 
 struct hvf_vcpu {
     int             used;
@@ -89,6 +96,12 @@ struct hvf_vcpu {
     uint64_t        cr2;            /* not a VMCS field: carried by hand */
     /* Valid between vmcs_enter and vmcs_leave. */
     boolean_t       saved_intr;
+    /* hvf_msr.c: the guest's and, during an entry, the host's values of the
+       MSRs swapped by hand; which of them the guest may write itself; and
+       the MSR bitmap page. */
+    uint64_t        msr_guest[HVF_NSWMSR], msr_host[HVF_NSWMSR];
+    uint32_t        msr_native;
+    struct hvf_page msr_bitmap;
     /* Debug registers the guest owns between entries. DR7 is in the VMCS. */
     uint64_t        dr[4], dr6;
     uint64_t        dr45[2];        /* DR4, DR5: kept for the client, never loaded */
@@ -174,6 +187,14 @@ void hvf_vmcs_leave(struct hvf_vcpu *v);
 void hvf_kick_reset(uint32_t vcpu);
 /* 1 and *val set if the field is one a kick-only return stands in for. */
 int  hvf_synth_read(struct hvf_vcpu *v, uint32_t field, uint64_t *val);
+
+/* hvf_msr.c */
+int  hvf_has_rdtscp(void);
+int  hvf_msr_init(struct hvf_vcpu *v);
+void hvf_msr_fini(struct hvf_vcpu *v);
+/* Both inside the interrupts-off window around an entry. */
+void hvf_msr_guest_load(struct hvf_vcpu *v);
+void hvf_msr_host_restore(struct hvf_vcpu *v, int entered);
 
 /* hvf_ctl.c */
 int  hvf_field_is_kext_owned(uint32_t field);

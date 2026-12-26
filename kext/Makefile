@@ -13,7 +13,7 @@ BUNDLE = hvf.kext
 EXEC = $(BUNDLE)/Contents/MacOS/hvf
 
 ifeq ($(HVF_VMX_IMPL),real)
-VMX_SRC = src/hvf_vmx.c src/hvf_ctl.c src/hvf_run.c src/hvf_ept.c
+VMX_SRC = src/hvf_vmx.c src/hvf_ctl.c src/hvf_run.c src/hvf_msr.c src/hvf_ept.c
 VMX_OBJ = hvf_mem.o
 else
 VMX_SRC = src/hvf_vmx_mock.c
