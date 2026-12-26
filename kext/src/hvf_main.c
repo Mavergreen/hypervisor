@@ -20,16 +20,26 @@ static lck_mtx_t *g_lock = NULL;
 
 static int g_major = -1;
 static void *g_devfs_node = NULL;
-static struct hvf_vm *g_vm = NULL;   /* single VM per open, matching Apple's per-task model */
+static struct hvf_vm *g_vm = NULL;   /* the one VM, owned by whoever has the device open */
+/* The device opens exclusively: there is one VM, and a second opener could
+   drive or destroy it. Close is called once, when the last descriptor from
+   that open goes away. */
+static int g_open = 0;
 
 static int hvf_open(dev_t dev, int flags, int devtype, proc_t p) {
+    int busy;
     (void)dev; (void)flags; (void)devtype; (void)p;
-    return 0;
+    lck_mtx_lock(g_lock);
+    busy = g_open;
+    g_open = 1;
+    lck_mtx_unlock(g_lock);
+    return busy ? EBUSY : 0;
 }
 static int hvf_close(dev_t dev, int flags, int devtype, proc_t p) {
     (void)dev; (void)flags; (void)devtype; (void)p;
     lck_mtx_lock(g_lock);
     if (g_vm) { hvf_vmx_vm_destroy(g_vm); g_vm = NULL; }
+    g_open = 0;
     lck_mtx_unlock(g_lock);
     return 0;
 }
@@ -129,6 +139,11 @@ kern_return_t hvf_start(kmod_info_t *ki, void *d) {
 
 kern_return_t hvf_stop(kmod_info_t *ki, void *d) {
     (void)ki; (void)d;
+    /* An open device may be inside an ioctl, using this lock and this code. */
+    lck_mtx_lock(g_lock);
+    if (g_open) { lck_mtx_unlock(g_lock); return KERN_FAILURE; }
+    g_open = 1;                  /* no new opens from here on */
+    lck_mtx_unlock(g_lock);
     if (g_vm) { hvf_vmx_vm_destroy(g_vm); g_vm = NULL; }
     if (g_devfs_node) { devfs_remove(g_devfs_node); g_devfs_node = NULL; }
     if (g_major >= 0) { cdevsw_remove(g_major, &hvf_cdevsw); g_major = -1; }

@@ -378,8 +378,8 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   a kext-allocated VMCS work there too.
 - **PARTLY RESOLVED 2026-12-26 — step 1 works under nested VT-x; metal and
   the Apple oracle are still OPEN.** Measured in the `hvfdev` guest (10.9.5
-  13F34, 2 vCPUs, Fusion 8.5.10 on the MacPro6,1) at commit `bfee79a` plus the
-  probe's repeat loop:
+  13F34, 2 vCPUs, Fusion 8.5.10 on the MacPro6,1), first at commit `bfee79a`
+  plus the probe's repeat loop:
   - `tools/guesttest.sh test HVF_VMX_IMPL=real` prints `ALL PASS`. The guest
     page holds `cpuid; hlt; inc %bx; hlt` at GPA 0x1000, entered in real mode
     through EPT with unrestricted guest. Observed: exit reason 10 with RIP
@@ -398,6 +398,19 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     `probe/dumps/fusion-8.5.10-guest-10.9.5.txt`: the five capability values
     as the kext reports them and every VMCS field the probe writes, read from
     a fresh vcpu. It is one side of the oracle diff.
+  - After a fresh-context review the kext compares 26 items of host state
+    (descriptor tables, selectors, CR0/CR3/CR4, DR7, EFER, FS/GS/KERNEL_GS
+    base, SYSENTER, STAR, LSTAR, DEBUGCTL) before entry and after its
+    restores, and stops entering if any differ. Rerun with that check:
+    `ALL PASS`, then `ALL PASS (10000 iterations)` under load, with no
+    `hvf:` line in `dmesg` other than load and unload.
+  - Measured: deleting the `lidt` restore makes the check fire (the probe's
+    run assertions fail), and the guest then stopped answering SSH within a
+    minute and had to be reverted to a snapshot. So a missed restore is
+    fatal even nested, and the check sees it first.
+  - Measured: the host TSS descriptor limit in the guest is 0x67 (the kext
+    refuses entry otherwise, and did not). A VM exit sets the TR limit to
+    0x67 and the kext does not reload TR. UNVERIFIED on the MacPro.
   - UNVERIFIED on real hardware. Nested VT-x is emulated by Fusion, which may
     accept host state a real CPU rejects, and the guest has 2 CPUs where the
     MacPro has 12. No `HVF_VMX_IMPL=real` kext has been loaded on the host.

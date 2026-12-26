@@ -24,6 +24,12 @@
 #define VMCS_ENTRY_CTLS    0x4012
 #define VMCS_PROC2_CTLS    0x401e
 #define VMCS_GUEST_EFER    0x2806
+#define VMCS_EXC_BITMAP    0x4004
+#define VMCS_ACTIVITY      0x4826
+/* #DB (1) and #AC (17) are always intercepted: delivered to a guest that
+   keeps re-raising them, they loop inside the CPU with no instruction
+   boundary, so no interrupt could ever force an exit. */
+#define EXC_BITMAP_FORCED  ((1u << 1) | (1u << 17))
 #define VMCS_GUEST_RSP    0x681c
 #define VMCS_GUEST_RIP    0x681e
 #define VMCS_GUEST_RFLAGS 0x6820
@@ -44,8 +50,11 @@
 #define MSR_SYSENTER_EIP       0x176
 #define MSR_DEBUGCTL           0x1d9
 #define MSR_EFER               0xc0000080
+#define MSR_STAR               0xc0000081
+#define MSR_LSTAR              0xc0000082
 #define MSR_FS_BASE            0xc0000100
 #define MSR_GS_BASE            0xc0000101
+#define MSR_KERNEL_GS_BASE     0xc0000102
 
 struct hvf_vcpu {
     int             used;
@@ -187,8 +196,10 @@ static const struct ctl_rule ctl_rules[] = {
        exiting, unrestricted guest, RDRAND exiting, INVPCID, RDSEED exiting. */
     { VMCS_PROC2_CTLS, 2, (1u << 1), 0,
       (1u << 2) | (1u << 3) | (1u << 6) | (1u << 7) | (1u << 11) | (1u << 12) | (1u << 16) },
-    /* entry: load IA32_EFER. client: load debug controls, IA-32e mode guest. */
-    { VMCS_ENTRY_CTLS, 3, 0, (1u << 15), (1u << 2) | (1u << 9) },
+    /* entry: load IA32_EFER. client: load debug controls. IA-32e mode guest
+       (bit 9) is withheld until IA32_KERNEL_GS_BASE is switched around entry:
+       a 64-bit guest's SWAPGS would otherwise rewrite the caller's. */
+    { VMCS_ENTRY_CTLS, 3, 0, (1u << 15), (1u << 2) },
     /* exit: host address-space size; save and load IA32_EFER.
        client: save debug controls. */
     { VMCS_EXIT_CTLS, 4, (1u << 9), (1u << 20) | (1u << 21), (1u << 2) },
@@ -293,8 +304,11 @@ int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
     for (uint64_t off = 0; off < size; off += 0x1000) {
         uint64_t hpa = hvf_user_pin_phys(pin, off);
         if (!hpa || hvf_ept_map_page(&vm->ept, gpa + off, hpa, perms)) {
-            /* Entries already installed stay, pointing at pages about to be
-               unwired. Nothing can run yet; Task 8 flushes before entry. */
+            /* Take back what this call installed before letting the pages
+               go, or the guest keeps access to memory nobody holds. Cached
+               translations go at the INVEPT before the next entry. */
+            for (uint64_t undo = 0; undo < off; undo += 0x1000)
+                hvf_ept_unmap_page(&vm->ept, gpa + undo);
             hvf_user_unpin(pin);
             return 1;
         }
@@ -357,6 +371,10 @@ int hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_
         if (ctl_limits(r, &must1, &may1)) return 1;
         val = ((uint32_t)val & may1) | must1;
     }
+    /* Only active (0) and HLT (1). In shutdown and wait-for-SIPI the CPU
+       ignores the interrupts that are the host's only way back. */
+    if (field == VMCS_ACTIVITY && val > 1) return 1;
+    if (field == VMCS_EXC_BITMAP) val |= EXC_BITMAP_FORCED;
     if (vmcs_enter(v)) return 1;
     fail = vmx_vmwrite(field, val);
     vmcs_leave(v);
@@ -542,18 +560,71 @@ static int host_state_write(void) {
     return bad;
 }
 
+/* Everything a VM exit loads or resets on the host, read back so a wrong
+   host-state field or a forgotten restore is seen here, not as corruption
+   later. Taken twice with interrupts off on one CPU: just before entry and
+   after the restores. Any difference stops all further entries. */
+static const char *const host_item_name[] = {
+    "GDTR base", "GDTR limit", "IDTR base", "IDTR limit", "LDTR", "TR",
+    "CS", "SS", "DS", "ES", "FS", "GS", "CR0", "CR3", "CR4", "DR7",
+    "EFER", "FS base", "GS base", "KERNEL_GS base",
+    "SYSENTER_CS", "SYSENTER_ESP", "SYSENTER_EIP", "STAR", "LSTAR", "DEBUGCTL",
+};
+#define HVF_NHOST (sizeof(host_item_name) / sizeof(host_item_name[0]))
+struct host_snap { uint64_t item[HVF_NHOST]; };
+
+static void host_snap_take(struct host_snap *h) {
+    struct hvf_dtr gdtr, idtr;
+    uint64_t *p = h->item;
+    __asm__ __volatile__("sgdt %0" : "=m"(gdtr));
+    __asm__ __volatile__("sidt %0" : "=m"(idtr));
+    *p++ = gdtr.base; *p++ = gdtr.limit; *p++ = idtr.base; *p++ = idtr.limit;
+    *p++ = rd_ldtr(); *p++ = rd_tr();
+    *p++ = rd_cs(); *p++ = rd_ss(); *p++ = rd_ds(); *p++ = rd_es();
+    *p++ = rd_fs(); *p++ = rd_gs();
+    *p++ = rd_cr0(); *p++ = rd_cr3(); *p++ = rd_cr4(); *p++ = rd_dr7();
+    *p++ = hvf_rdmsr(MSR_EFER);
+    *p++ = hvf_rdmsr(MSR_FS_BASE); *p++ = hvf_rdmsr(MSR_GS_BASE);
+    *p++ = hvf_rdmsr(MSR_KERNEL_GS_BASE);
+    *p++ = hvf_rdmsr(MSR_SYSENTER_CS); *p++ = hvf_rdmsr(MSR_SYSENTER_ESP);
+    *p++ = hvf_rdmsr(MSR_SYSENTER_EIP);
+    *p++ = hvf_rdmsr(MSR_STAR); *p++ = hvf_rdmsr(MSR_LSTAR);
+    *p++ = hvf_rdmsr(MSR_DEBUGCTL);
+}
+
+/* Set when the host did not come back from a VM exit as it went in. */
+static int hvf_host_damaged = 0;
+
+/* The limit in the GDT descriptor a selector names; ~0 if it names none. */
+static inline uint32_t seg_desc_limit(uint16_t sel) {
+    uint32_t lim = 0, s = sel;
+    uint8_t ok;
+    __asm__ __volatile__("lsl %2, %0; setz %1" : "+r"(lim), "=&q"(ok) : "r"(s) : "cc");
+    return ok ? lim : ~0u;
+}
+
 int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
                      uint32_t *exit_reason, uint64_t *qualification) {
     struct hvf_vcpu *v = vcpu_get(vm, vcpu);
     struct hvf_dtr gdtr, idtr;
     uint16_t ldtr, ds, es, fs, gs;
     uint64_t dr7, debugctl, eptp, reason = 0, qual = 0, info = 0, err = 0;
-    uint64_t invept_type;
-    int bad = 0, fail;
+    uint64_t invept_type, activity = 0, excbm = 0;
+    struct host_snap before, after;
+    uint32_t tr_limit;
+    int bad = 0, fail, differ = -1;
 
     *exit_reason = 0;
     *qualification = 0;
     if (!v) return 1;
+    if (hvf_host_damaged) return 1;
+    /* A VM exit sets the TR limit to 0x67 and this kext does not reload TR.
+       That is only right if 0x67 is what the host's TSS descriptor says. */
+    tr_limit = seg_desc_limit(rd_tr());
+    if (tr_limit != 0x67) {
+        printf("hvf: refusing entry, host TSS limit is %#x, not 0x67\n", tr_limit);
+        return 1;
+    }
     eptp = hvf_ept_pointer(&vm->ept);
     invept_type = (hvf_rdmsr(MSR_VMX_EPT_VPID_CAP) & (1ull << 26)) ? 2 : 1;
 
@@ -571,6 +642,11 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
     }
 
     bad |= ctl_apply_all();
+    /* Same rules as hvf_vmx_vmcs_write, for fields never written. */
+    bad |= vmx_vmread(VMCS_ACTIVITY, &activity);
+    bad |= activity > 1;
+    bad |= vmx_vmread(VMCS_EXC_BITMAP, &excbm);
+    bad |= vmx_vmwrite(VMCS_EXC_BITMAP, excbm | EXC_BITMAP_FORCED);
     bad |= vmx_vmwrite(0x201a, eptp);       /* EPT pointer */
     bad |= vmx_vmwrite(0x2800, ~0ull);      /* VMCS link pointer: none */
     bad |= vmx_vmwrite(0x400a, 0);          /* CR3-target count */
@@ -594,6 +670,7 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
     ldtr = rd_ldtr();
     dr7 = rd_dr7();
     debugctl = hvf_rdmsr(MSR_DEBUGCTL);
+    host_snap_take(&before);
 
     fail = hvf_vmx_enter(v->gpr);
 
@@ -606,6 +683,10 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
         __asm__ __volatile__("movw %0, %%es" : : "r"(es));
         wr_dr7(dr7);
         if (debugctl) hvf_wrmsr(MSR_DEBUGCTL, debugctl);
+        host_snap_take(&after);
+        for (unsigned i = 0; i < HVF_NHOST; i++)
+            if (before.item[i] != after.item[i]) { differ = (int)i; break; }
+        if (differ >= 0) hvf_host_damaged = 1;
         (void)vmx_vmread(0x4402, &reason);
         (void)vmx_vmread(0x6400, &qual);
         /* NMI exiting took an NMI meant for the host. Deliver it: valid bit
@@ -624,6 +705,11 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
 
     if (fail) {
         printf("hvf: VMLAUNCH failed, VM-instruction error %llu\n", err);
+        return 1;
+    }
+    if (differ >= 0) {
+        printf("hvf: host %s was %#llx before VM entry and %#llx after; no more entries\n",
+               host_item_name[differ], before.item[differ], after.item[differ]);
         return 1;
     }
     *exit_reason = (uint32_t)reason;

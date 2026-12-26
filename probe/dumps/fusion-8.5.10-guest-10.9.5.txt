@@ -1,9 +1,7 @@
-PASS: hv_vm_create
-PASS: hv_vcpu_create
 cap PINBASED = 0x0000003f0000001f
 cap PROCBASED = 0xedd9fffea5986d72
 cap PROCBASED2 = 0x000008ce00000002
-cap ENTRY = 0x000093ff000091fb
+cap ENTRY = 0x000091ff000091fb
 cap EXIT = 0x00336fff00336ffb
 vmcs 0x4000 = 0
 vmcs 0x4002 = 0
@@ -65,96 +63,3 @@ vmcs 0x080e = 0
 vmcs 0x6814 = 0
 vmcs 0x480e = 0
 vmcs 0x4822 = 0
-PASS: write RAX
-PASS: read RAX matches
-PASS: VMWRITE GUEST_RSP
-PASS: VMREAD GUEST_RSP matches
-PASS: host-field write accepted
-PASS: host-field write ignored
-PASS: EPT_POINTER high-half write ignored
-PASS: RSP register reads the VMCS field
-PASS: unimplemented register is refused
-PASS: read PINBASED cap
-PASS: PINBASED cap comes from hardware
-PASS: EPT and unrestricted guest are available
-PASS: alloc guest page
-PASS: hv_vm_map refuses an unaligned address
-PASS: hv_vm_map refuses write without read
-PASS: hv_vm_map guest page at GPA 0x1000
-PASS: vmwrite 0x4000
-PASS: vmwrite 0x4002
-PASS: vmwrite 0x401e
-PASS: vmwrite 0x4012
-PASS: vmwrite 0x400c
-PASS: vmwrite 0x4004
-PASS: vmwrite 0x6000
-PASS: vmwrite 0x6004
-PASS: vmwrite 0x6002
-PASS: vmwrite 0x6006
-PASS: vmwrite seg[i].sel
-PASS: vmwrite seg[i].base
-PASS: vmwrite seg[i].lim
-PASS: vmwrite seg[i].ar
-PASS: vmwrite seg[i].sel
-PASS: vmwrite seg[i].base
-PASS: vmwrite seg[i].lim
-PASS: vmwrite seg[i].ar
-PASS: vmwrite seg[i].sel
-PASS: vmwrite seg[i].base
-PASS: vmwrite seg[i].lim
-PASS: vmwrite seg[i].ar
-PASS: vmwrite seg[i].sel
-PASS: vmwrite seg[i].base
-PASS: vmwrite seg[i].lim
-PASS: vmwrite seg[i].ar
-PASS: vmwrite seg[i].sel
-PASS: vmwrite seg[i].base
-PASS: vmwrite seg[i].lim
-PASS: vmwrite seg[i].ar
-PASS: vmwrite seg[i].sel
-PASS: vmwrite seg[i].base
-PASS: vmwrite seg[i].lim
-PASS: vmwrite seg[i].ar
-PASS: vmwrite seg[i].sel
-PASS: vmwrite seg[i].base
-PASS: vmwrite seg[i].lim
-PASS: vmwrite seg[i].ar
-PASS: vmwrite seg[i].sel
-PASS: vmwrite seg[i].base
-PASS: vmwrite seg[i].lim
-PASS: vmwrite seg[i].ar
-PASS: vmwrite 0x6816
-PASS: vmwrite 0x4810
-PASS: vmwrite 0x6818
-PASS: vmwrite 0x4812
-PASS: vmwrite 0x6800
-PASS: vmwrite 0x6802
-PASS: vmwrite 0x6804
-PASS: vmwrite 0x681a
-PASS: vmwrite 0x4824
-PASS: vmwrite 0x4826
-PASS: vmwrite 0x4016
-PASS: vmwrite 0x6822
-PASS: vmwrite 0x6824
-PASS: vmwrite 0x6826
-PASS: vmwrite 0x2802
-PASS: set guest RIP
-PASS: set guest RFLAGS
-PASS: set guest RSP
-PASS: set guest RBX
-PASS: first exit is CPUID(10)
-PASS: RIP still at the CPUID instruction
-PASS: exit instruction length is 2
-PASS: RBX survived entry and exit
-PASS: advance RIP
-PASS: second exit is HLT(12)
-PASS: RIP at the HLT instruction
-PASS: HLT length is 1
-PASS: advance RIP past HLT
-PASS: third exit is HLT(12)
-PASS: RIP at the second HLT
-PASS: guest INC reached RBX
-PASS: hv_vcpu_destroy
-PASS: hv_vm_destroy
-
-ALL PASS

@@ -5,8 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sched.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/mman.h>
 
 static int failures = 0;
+static int oracle = 0;      /* --oracle: running on Apple's framework; skip checks of our kext's own limits */
 static int quiet = 0;       /* repeat runs print failures only */
 #define CHECK(cond, msg) do { \
     if (cond) { if (!quiet) printf("PASS: %s\n", msg); } \
@@ -66,6 +70,22 @@ static void run_once(int dump) {
     CHECK(OK(hv_vm_create(HV_VM_DEFAULT)), "hv_vm_create");
     CHECK(OK(hv_vcpu_create(&vcpu, HV_VCPU_DEFAULT)), "hv_vcpu_create");
     if (dump) dump_initial(vcpu);
+
+    if (!oracle) {
+        /* Limits our kext sets to protect its host. Apple's may differ. */
+        int fd2 = open("/dev/hvf", O_RDWR);
+        CHECK(fd2 < 0, "second open of /dev/hvf is refused");
+        if (fd2 >= 0) close(fd2);
+        /* In activity state 3 (wait-for-SIPI) nothing can interrupt the guest. */
+        CHECK(!OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x4826, 3)), "activity state 3 is refused");
+        /* Unintercepted #DB (1) or #AC (17) can loop in the CPU forever. */
+        CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x4004, 0))
+              && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x4004, &v)) && (v & 0x20002) == 0x20002,
+              "exception bitmap keeps #DB and #AC");
+        /* No KERNEL_GS_BASE switch yet, so no 64-bit guests. */
+        CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_ENTRY, &v)) && !((v >> 32) & (1u << 9)),
+              "IA-32e guest entry is not offered");
+    }
 
     /* GPR round-trip */
     CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RAX, 0xdeadbeefcafef00dull)),
@@ -159,6 +179,13 @@ static void run_once(int dump) {
     CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RFLAGS, 0x2)), "set guest RFLAGS");
     CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RSP, 0x0)), "set guest RSP");
     CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RBX, 0x1122334455667788ull)), "set guest RBX");
+    /* Every other general register gets its own value (RSP is a VMCS field). */
+    int gpr_set = 1;
+    for (int r = HV_X86_RAX; r <= HV_X86_R15; r++)
+        if (r != HV_X86_RBX && r != HV_X86_RSP)
+            gpr_set &= OK(hv_vcpu_write_register(vcpu, (hv_x86_reg_t)r,
+                                                 0xa5a5000000000000ull | (unsigned)r));
+    CHECK(gpr_set, "set the other guest registers");
 
     /* hv_vcpu_run returns on every exit, including ones caused by host
        interrupts (reason 1). Loop past those. */
@@ -177,6 +204,14 @@ static void run_once(int dump) {
           "exit instruction length is 2");
     CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RBX, &rbx)) && rbx == 0x1122334455667788ull,
           "RBX survived entry and exit");
+    int gpr_ok = 1;
+    for (int r = HV_X86_RAX; r <= HV_X86_R15; r++) {
+        uint64_t got = 0;
+        if (r == HV_X86_RBX || r == HV_X86_RSP) continue;
+        gpr_ok &= OK(hv_vcpu_read_register(vcpu, (hv_x86_reg_t)r, &got))
+                  && got == (0xa5a5000000000000ull | (unsigned)r);
+    }
+    CHECK(gpr_ok, "every other register survived entry and exit");
 
     /* Let the thread move to another CPU between entries. */
     sched_yield();
@@ -198,21 +233,40 @@ static void run_once(int dump) {
     CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RBX, &rbx)) && rbx == 0x1122334455667789ull,
           "guest INC reached RBX");
 
+    if (!oracle && !quiet) {
+        /* Too big for the kext's fixed EPT table pool: the map must fail, and
+           must leave nothing mapped. If it left entries behind, the guest
+           would reach the HLT below through pages the kext no longer holds. */
+        size_t big_size = 128u << 20;
+        unsigned char *big = mmap(NULL, big_size, PROT_READ | PROT_WRITE,
+                                  MAP_ANON | MAP_PRIVATE, -1, 0);
+        CHECK(big != MAP_FAILED, "alloc oversized region");
+        big[0] = 0xf4;
+        CHECK(!OK(hv_vm_map(big, 0x2000, big_size,
+                            HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
+              "oversized hv_vm_map is refused");
+        CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RIP, 0x2000)), "point RIP into the refused range");
+        RUN_TO_GUEST_EXIT();
+        CHECK((reason & 0x8000ffff) == 48, "refused map left nothing mapped (EPT violation 48)");
+        munmap(big, big_size);
+    }
+
     CHECK(OK(hv_vcpu_destroy(vcpu)), "hv_vcpu_destroy");
     CHECK(OK(hv_vm_destroy()), "hv_vm_destroy");
     free(guest_page);
 }
 
-/* hvf_probe [--dump] [N]: run the whole create, run, destroy sequence N times
+/* hvf_probe [--dump] [--oracle] [N]: run the whole create, run, destroy sequence N times
    (default 1), stopping at the first failure. */
 int main(int argc, char **argv) {
     int dump = 0;
     long n = 1, done = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--dump")) dump = 1;
+        else if (!strcmp(argv[i], "--oracle")) oracle = 1;
         else n = strtol(argv[i], NULL, 10);
     }
-    if (n < 1) { fprintf(stderr, "usage: hvf_probe [--dump] [N]\n"); return 2; }
+    if (n < 1) { fprintf(stderr, "usage: hvf_probe [--dump] [--oracle] [N]\n"); return 2; }
     for (done = 0; done < n && !failures; done++) {
         quiet = done > 0;
         run_once(dump && done == 0);

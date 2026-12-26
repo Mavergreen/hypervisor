@@ -37,6 +37,8 @@ int hvf_ept_map_page(struct hvf_ept *ept, uint64_t gpa, uint64_t hpa, uint32_t p
     uint64_t *t;
     if (!ept->ntables) return 1;
     if ((gpa & ~EPT_ADDR_MASK) || (hpa & ~EPT_ADDR_MASK)) return 1;
+    /* A 4-level walk translates 48 bits; higher bits would alias. */
+    if (gpa >> 48) return 1;
     /* Writable but not readable is an EPT misconfiguration. */
     if (!(perms & HVF_EPT_R) || (perms & ~7u)) return 1;
     t = (uint64_t *)ept->table[0].va;
@@ -53,6 +55,19 @@ int hvf_ept_map_page(struct hvf_ept *ept, uint64_t gpa, uint64_t hpa, uint32_t p
     }
     t[(gpa >> 12) & 0x1ff] = hpa | perms | EPT_MEMTYPE_WB;
     return 0;
+}
+
+void hvf_ept_unmap_page(struct hvf_ept *ept, uint64_t gpa) {
+    uint64_t *t;
+    if (!ept->ntables || (gpa >> 48)) return;
+    t = (uint64_t *)ept->table[0].va;
+    for (int shift = 39; shift > 12; shift -= 9) {
+        uint64_t e = t[(gpa >> shift) & 0x1ff];
+        if (!(e & EPT_RWX)) return;
+        t = ept_table_va(ept, e & EPT_ADDR_MASK);
+        if (!t) return;
+    }
+    t[(gpa >> 12) & 0x1ff] = 0;
 }
 
 uint64_t hvf_ept_pointer(const struct hvf_ept *ept) {
