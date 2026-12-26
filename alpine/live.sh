@@ -27,9 +27,12 @@ rc-update del crond default || true
 ssh-keygen -A
 sed -i 's/^#ttyS0::/ttyS0::/' /etc/inittab
 grep -q '^ttyS0::' /etc/inittab
-# The clock argument tells the truth about the dev guest's TSC
-# (machdep.tsc.frequency 3500055000); Linux cannot measure it nested.
-sed -i 's/^default_kernel_opts="\(.*\)"/default_kernel_opts="\1 console=ttyS0 tsc_early_khz=3500055"/' /etc/update-extlinux.conf
+# tsc_early_khz: the dev guest's TSC (machdep.tsc.frequency 3500055000),
+# which Linux cannot measure nested. no_timer_check: the check wants 4 ticks
+# in 10 ms. On a busy host they come late, and a failed check panics the
+# guest or leaves it without most of its interrupts (measured: 4 of 7 boots
+# failed beside two busy processes, 0 of 7 with the argument).
+sed -i 's/^default_kernel_opts="\(.*\)"/default_kernel_opts="\1 console=ttyS0 tsc_early_khz=3500055 no_timer_check"/' /etc/update-extlinux.conf
 grep -q tsc_early_khz /etc/update-extlinux.conf
 update-extlinux
 grep -q tsc_early_khz /boot/extlinux.conf
