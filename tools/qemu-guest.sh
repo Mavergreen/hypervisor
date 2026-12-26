@@ -67,7 +67,7 @@ run)
       [ -n '${UNTIL:-}' ] && grep -E -q '${UNTIL:-}' out && { how='matched'; break; }
     done
     sudo kill \$(cat pid) 2>/dev/null; wait
-    cat out; cat err >&2; echo \"qemu-guest: \$how after \$n s\" >&2" 2>&1 | grep -v -e 'WARNING: connection is not' -e 'store now, decrypt later' -e 'pq.html' || true
+    cat out; cat err >&2; echo >&2; echo \"qemu-guest: \$how after \$n s\" >&2" 2>&1 | grep -v -e 'WARNING: connection is not' -e 'store now, decrypt later' -e 'pq.html' || true
   ;;
 *)
   sed -n 2,13p "$0" >&2; exit 2 ;;

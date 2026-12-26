@@ -509,6 +509,29 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     it (UNVERIFIED; the oracle run can tell).
   - All of extended state and XCR0 before the first entry
     (`hv_vcpu_write_fpstate` with a 4096-byte area).
+- **Linux boots to a serial shell under QEMU `-accel hvf` on our kext.
+  MEASURED in the dev guest, 2026-12-26.** `tests/qemu-linux.sh 20`: 20 of 20
+  boots reached the shell and answered two commands, 21 to 29 s each; kernel
+  zones the same before and after, wired pages 77048 and 76903, no kext
+  warnings. Unpatched QEMU 11.1.4; one vCPU, 256 MiB:
+  `qemu-system-x86_64 -L . -accel hvf -machine pc -cpu host -m 256 -smp 1
+  -display none -monitor none -serial stdio -no-reboot -kernel vmlinuz-virt
+  -initrd initramfs-virt -append "console=ttyS0 rdinit=/bin/sh"`.
+  Kernel 7.3.9-0-virt from Alpine 3.25.1 netboot; SHA-256 of `vmlinuz-virt`
+  e0d2b6564c86a6979191387635e362b980ae948046dc0e4c85112064245adea2, of
+  `initramfs-virt` 229a8c43670fb2bebcfa8d8970cd91db64475b96ac00e7b949f6b681ff61c878
+  (`tools/fetch-linux.sh`). The boot needed nothing beyond what the firmware
+  banner and the probe tests had already required.
+  - **It is slower than QEMU without the kext**: the same boot with `-accel
+    tcg` (`-cpu max`) took 12 to 13 s. A 3-second `dtrace` sample of one boot
+    counted 7634 vcpu runs and, beside them, 192997 VMCS reads, 120126
+    register reads, 104721 register writes and 15719 VMCS writes: about 57
+    system calls per run. Each VMCS access loads and clears the VMCS. That is
+    the speed slice's first target.
+  - **The guest cannot calibrate its TSC**: `tsc: Unable to calibrate against
+    PIT`, `Marking TSC unstable due to could not calculate TSC khz`; Linux
+    then uses another clock. Likely the slow port I/O (UNVERIFIED). To
+    settle before any endurance test of the guest's clock.
 - **Guest memory. MEASURED in the dev guest, 2026-12-26.** Mapping wires the
   client's pages for as long as they are mapped; a probe iteration that maps,
   uses, partly unmaps and releases 256 MiB takes about 0.3 s (300 iterations

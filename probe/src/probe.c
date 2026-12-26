@@ -56,14 +56,14 @@ int main(int argc, char **argv) {
         if (mock) continue;         /* the mock cannot run a guest */
         t_prot32();
         t_kick();
-        t_mem();
+        if (n <= 100 || done % 10 == 0) t_mem();    /* wires 256 MiB: slow */
         t_regs();
         t_long();
         t_fpu();
         t_irq();
     }
     if (failures) printf("\n%d FAILURE(S) in iteration %ld of %ld\n", failures, done, n);
-    else if (n > 1) printf("\nALL PASS (%ld iterations)\n", n);
+    else if (n > 1) printf("\nALL PASS (%ld iterations%s)\n", n, n > 100 ? ", memory test on every tenth" : "");
     else printf("\nALL PASS\n");
     return failures ? 1 : 0;
 }

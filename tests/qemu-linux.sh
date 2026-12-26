@@ -10,7 +10,7 @@ n=${1:-1} accel=${2:-hvf}
 cpu=host; [ "$accel" = hvf ] || cpu=max
 i=1
 while [ "$i" -le "$n" ]; do
-    out=$(AFTER='/ #|~ #' SEND='uname -a; echo HVF-SHELL-$((6*7))' UNTIL='HVF-SHELL-42' \
+    out=$(AFTER='/ #|~ #' SEND='busybox uname -a; echo HVF-SHELL-$((6*7))' UNTIL='HVF-SHELL-42' \
         tools/qemu-guest.sh run "${LIMIT:-600}" -accel "$accel" -machine pc -cpu $cpu -m 256 -smp 1 \
         -display none -monitor none -serial stdio -no-reboot ${QEMUARGS:-} \
         -kernel vmlinuz-virt -initrd initramfs-virt \
