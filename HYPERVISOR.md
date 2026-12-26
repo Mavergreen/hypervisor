@@ -466,6 +466,16 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     TI bits (the kext refuses such a caller; the 64-bit probe was never
     refused), a host NMI arriving while the guest runs, and `vmx86` holding a
     current VMCS on the same CPU at the time of entry.
+- **RESOLVED 2026-12-26 — what Fusion 8.5.10's virtual VT-x offers a 10.9
+  guest, beyond the skeleton's needs.** `sudo ./probe/hvf_probe --rawcaps` in
+  the `hvfdev` guest (raw capability MSRs 0x480–0x491 via a read-only ioctl;
+  full output in `probe/dumps/fusion-8.5.10-guest-10.9.5-rawcaps.txt`):
+  present are MSR bitmaps, TPR shadow, TSC offsetting, virtual NMIs, RDTSCP,
+  unrestricted guest, INVEPT, execute-only EPT, the three EFER controls,
+  XSAVE and AVX, with XCR0 = 7. **Missing: the VMX preemption timer.** So in
+  the dev guest a running vcpu cannot be stopped by a timer the kext arms; it
+  needs an interrupt from outside. UNVERIFIED on the MacPro (Ivy Bridge has
+  the preemption timer according to Intel's documentation; not measured).
 - **How tightly `mavericks-docker` wires in Fusion's device/network model** vs.
   treating the runner as swappable — decides whether a QEMU-hvf swap is a small
   `components/` change or a deeper run-path rework. **STILL OPEN — attempted, not

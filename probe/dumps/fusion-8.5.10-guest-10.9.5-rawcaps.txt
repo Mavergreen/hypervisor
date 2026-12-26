@@ -1,0 +1,33 @@
+raw 0x480 = 0x00d8100000000001
+raw 0x481 = 0x0000003f00000016
+raw 0x482 = 0xfff9fffe0401e172
+raw 0x483 = 0x003fffff00036dff
+raw 0x484 = 0x0000f3ff000011ff
+raw 0x485 = 0x00000000000401e0
+raw 0x486 = 0x0000000080000021
+raw 0x487 = 0x00000000ffffffff
+raw 0x488 = 0x0000000000002000
+raw 0x489 = 0x00000000001727ff
+raw 0x48a = 0x000000000000005a
+raw 0x48b = 0x000008fe00000000
+raw 0x48c = 0x00000f0106114141
+raw 0x48d = 0x0000003f00000016
+raw 0x48e = 0xfff9fffe04006172
+raw 0x48f = 0x003fffff00036dfb
+raw 0x490 = 0x0000f3ff000011fb
+raw 0x491 = 0x0000000000000000
+raw cpuid1.ecx = 0xffba222b
+raw cpuid7.ebx = 0x00000283
+raw xcr0 = 0x7
+have msr-bitmaps
+have tpr-shadow
+have tsc-offsetting
+MISSING preemption-timer
+have virtual-nmis
+have rdtscp
+have unrestricted-guest
+have invept
+have ept-exec-only
+have efer-controls
+have xsave
+have avx
