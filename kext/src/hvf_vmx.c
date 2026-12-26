@@ -18,6 +18,12 @@
 #define REG_R15    17
 #define HVF_NGPR   (REG_R15 + 1)
 
+#define VMCS_PIN_CTLS      0x4000
+#define VMCS_PROC_CTLS     0x4002
+#define VMCS_EXIT_CTLS     0x400c
+#define VMCS_ENTRY_CTLS    0x4012
+#define VMCS_PROC2_CTLS    0x401e
+#define VMCS_GUEST_EFER    0x2806
 #define VMCS_GUEST_RSP    0x681c
 #define VMCS_GUEST_RIP    0x681e
 #define VMCS_GUEST_RFLAGS 0x6820
@@ -33,6 +39,13 @@
 #define MSR_VMX_TRUE_PROCBASED 0x48e
 #define MSR_VMX_TRUE_EXIT      0x48f
 #define MSR_VMX_TRUE_ENTRY     0x490
+#define MSR_SYSENTER_CS        0x174
+#define MSR_SYSENTER_ESP       0x175
+#define MSR_SYSENTER_EIP       0x176
+#define MSR_DEBUGCTL           0x1d9
+#define MSR_EFER               0xc0000080
+#define MSR_FS_BASE            0xc0000100
+#define MSR_GS_BASE            0xc0000101
 
 struct hvf_vcpu {
     int             used;
@@ -54,6 +67,10 @@ static inline uint64_t hvf_rdmsr(uint32_t msr) {
     uint32_t lo, hi;
     __asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
     return ((uint64_t)hi << 32) | lo;
+}
+
+static inline void hvf_wrmsr(uint32_t msr, uint64_t val) {
+    __asm__ __volatile__("wrmsr" : : "c"(msr), "a"((uint32_t)val), "d"((uint32_t)(val >> 32)));
 }
 
 /* VMX instructions. Each returns non-zero on VMfail (CF or ZF set). */
@@ -83,6 +100,15 @@ static inline int vmx_vmwrite(uint64_t field, uint64_t val) {
     uint8_t fail;
     __asm__ __volatile__("vmwrite %1, %2; setna %0"
                          : "=&q"(fail) : "r"(val), "r"(field) : "cc");
+    return fail;
+}
+
+/* type 1 flushes mappings made with one EPTP, type 2 with all of them. */
+static inline int vmx_invept(uint64_t type, uint64_t eptp) {
+    struct { uint64_t eptp, zero; } desc = { eptp, 0 };
+    uint8_t fail;
+    __asm__ __volatile__("invept %1, %2; setna %0"
+                         : "=&q"(fail) : "m"(desc), "r"(type) : "cc", "memory");
     return fail;
 }
 
@@ -129,6 +155,94 @@ static int field_is_kext_owned(uint32_t field) {
     case 0x2800:                                       /* VMCS link pointer */
         return 1;
     }
+    switch (field) {
+    case 0x400a:                                       /* CR3-target count */
+    case 0x400e: case 0x4010: case 0x4014:             /* MSR store/load counts */
+        return 1;
+    }
+    return 0;
+}
+
+/* Execution, entry and exit controls. For each control field: the bits the
+   host's safety depends on (on), bits forced on only if the CPU has all of
+   them (the IA32_EFER switch), and the bits a client may choose (client).
+   Every other bit is off unless the CPU demands it: those are features whose
+   VMCS fields point at host memory, or that the kext does not implement. */
+struct ctl_rule { uint32_t field, cap, on, efer, client; };
+static const struct ctl_rule ctl_rules[] = {
+    /* pin: external-interrupt and NMI exiting; client: virtual NMIs */
+    { VMCS_PIN_CTLS, 0, (1u << 0) | (1u << 3), 0, (1u << 5) },
+    /* primary: MWAIT, RDPMC, CR8 load/store, MOV-DR, unconditional I/O and
+       MONITOR exiting, secondary controls. Use-I/O-bitmaps (25), use-MSR-
+       bitmaps (28) and TPR shadow (21) stay off, so all port I/O and every
+       RDMSR/WRMSR exits.
+       client: interrupt window, TSC offsetting, HLT, INVLPG, RDTSC, CR3
+       load/store, NMI window, monitor trap flag, PAUSE. */
+    { VMCS_PROC_CTLS, 1,
+      (1u << 10) | (1u << 11) | (1u << 19) | (1u << 20) | (1u << 23) | (1u << 24)
+      | (1u << 29) | (1u << 31), 0,
+      (1u << 2) | (1u << 3) | (1u << 7) | (1u << 9) | (1u << 12) | (1u << 15)
+      | (1u << 16) | (1u << 22) | (1u << 27) | (1u << 30) },
+    /* secondary: EPT. client: descriptor-table exiting, RDTSCP, WBINVD
+       exiting, unrestricted guest, RDRAND exiting, INVPCID, RDSEED exiting. */
+    { VMCS_PROC2_CTLS, 2, (1u << 1), 0,
+      (1u << 2) | (1u << 3) | (1u << 6) | (1u << 7) | (1u << 11) | (1u << 12) | (1u << 16) },
+    /* entry: load IA32_EFER. client: load debug controls, IA-32e mode guest. */
+    { VMCS_ENTRY_CTLS, 3, 0, (1u << 15), (1u << 2) | (1u << 9) },
+    /* exit: host address-space size; save and load IA32_EFER.
+       client: save debug controls. */
+    { VMCS_EXIT_CTLS, 4, (1u << 9), (1u << 20) | (1u << 21), (1u << 2) },
+};
+#define HVF_NCTL (sizeof(ctl_rules) / sizeof(ctl_rules[0]))
+
+static uint64_t ctl_raw_cap(uint32_t cap) {
+    int has_true = (hvf_rdmsr(MSR_VMX_BASIC) >> 55) & 1;
+    switch (cap) {
+    case 0: return hvf_rdmsr(has_true ? MSR_VMX_TRUE_PINBASED  : MSR_VMX_PINBASED);
+    case 1: return hvf_rdmsr(has_true ? MSR_VMX_TRUE_PROCBASED : MSR_VMX_PROCBASED);
+    case 2:
+        /* The secondary-controls MSR exists only if primary bit 31 may be 1. */
+        if (!((hvf_rdmsr(MSR_VMX_PROCBASED) >> 63) & 1)) return 0;
+        return hvf_rdmsr(MSR_VMX_PROCBASED2);
+    case 3: return hvf_rdmsr(has_true ? MSR_VMX_TRUE_ENTRY : MSR_VMX_ENTRY);
+    default: return hvf_rdmsr(has_true ? MSR_VMX_TRUE_EXIT : MSR_VMX_EXIT);
+    }
+}
+
+/* The EFER switch needs all three controls: load on entry, save and load on
+   exit. With only some of them a guest's EFER could outlive the exit. */
+static int ctl_has_efer(void) {
+    return ((ctl_raw_cap(3) >> 32) & (1u << 15))
+        && ((ctl_raw_cap(4) >> 32) & ((1u << 20) | (1u << 21))) == ((1u << 20) | (1u << 21));
+}
+
+/* must1: bits that will be 1 whatever the client asks. may1: bits that can be
+   1. Returns non-zero if the CPU lacks a control the host's safety needs. */
+static int ctl_limits(const struct ctl_rule *r, uint32_t *must1, uint32_t *may1) {
+    uint64_t raw = ctl_raw_cap(r->cap);
+    uint32_t allowed0 = (uint32_t)raw, allowed1 = (uint32_t)(raw >> 32);
+    uint32_t on = r->on | (ctl_has_efer() ? r->efer : 0);
+    *must1 = allowed0 | (on & allowed1);
+    *may1  = allowed1 & (*must1 | r->client);
+    return (on & ~allowed1) != 0;
+}
+
+static const struct ctl_rule *ctl_rule_for(uint32_t field) {
+    for (unsigned i = 0; i < HVF_NCTL; i++)
+        if (ctl_rules[i].field == field) return &ctl_rules[i];
+    return NULL;
+}
+
+/* Caller has the VMCS loaded. Re-clamps every control field, including ones
+   the client never wrote. */
+static int ctl_apply_all(void) {
+    for (unsigned i = 0; i < HVF_NCTL; i++) {
+        uint32_t must1, may1;
+        uint64_t v = 0;
+        if (ctl_limits(&ctl_rules[i], &must1, &may1)) return 1;
+        if (vmx_vmread(ctl_rules[i].field, &v)) return 1;
+        if (vmx_vmwrite(ctl_rules[i].field, ((uint32_t)v & may1) | must1)) return 1;
+    }
     return 0;
 }
 
@@ -146,6 +260,8 @@ int hvf_vmx_vm_create(struct hvf_vm **vm) {
     if (hvf_vmx_cap_read(2, &cap2) || !((cap2 >> 32) & (1u << 1))) return 1;
     cap = hvf_rdmsr(MSR_VMX_EPT_VPID_CAP);
     if (!(cap & (1ull << 6)) || !(cap & (1ull << 14))) return 1;
+    /* INVEPT (bit 20) with at least one of its two types (bits 25, 26). */
+    if (!(cap & (1ull << 20)) || !(cap & (3ull << 25))) return 1;
     p = (struct hvf_vm *)_MALLOC(sizeof(*p), M_TEMP, M_WAITOK | M_ZERO);
     if (!p) return 1;
     if (hvf_ept_init(&p->ept)) { _FREE(p, M_TEMP); return 1; }
@@ -202,6 +318,12 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         fail = vmx_vmclear(v->vmcs.pa);
         (void)ml_set_interrupts_enabled(intr);
         if (fail) { hvf_page_free(&v->vmcs); return 1; }
+        /* Guest IA32_EFER is loaded on every entry, so it must not start out
+           as whatever the region held. The field exists only with the EFER
+           controls; without them the write fails and nothing reads it. */
+        if (vmcs_enter(v)) { hvf_page_free(&v->vmcs); return 1; }
+        (void)vmx_vmwrite(VMCS_GUEST_EFER, 0);
+        vmcs_leave(v);
         v->used = 1;
         *vcpuid = i;
         return 0;
@@ -227,8 +349,14 @@ int hvf_vmx_vmcs_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t
 int hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t val) {
     struct hvf_vcpu *v = vcpu_get(vm, vcpu);
     int fail;
+    const struct ctl_rule *r = ctl_rule_for(field);
     if (!v) return 1;
     if (field_is_kext_owned(field)) return 0;
+    if (r) {
+        uint32_t must1, may1;
+        if (ctl_limits(r, &must1, &may1)) return 1;
+        val = ((uint32_t)val & may1) | must1;
+    }
     if (vmcs_enter(v)) return 1;
     fail = vmx_vmwrite(field, val);
     vmcs_leave(v);
@@ -263,27 +391,242 @@ int hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t v
 }
 
 /* Value layout is the MSR's and Apple's: low dword = bits that must be 1,
-   high dword = bits that may be 1. */
+   high dword = bits that may be 1. Both are what this kext will actually
+   program, not what the CPU could do. */
 int hvf_vmx_cap_read(uint32_t field, uint64_t *val) {
-    int has_true = (hvf_rdmsr(MSR_VMX_BASIC) >> 55) & 1;
-    switch (field) {
-    case 0: *val = hvf_rdmsr(has_true ? MSR_VMX_TRUE_PINBASED  : MSR_VMX_PINBASED);  return 0;
-    case 1: *val = hvf_rdmsr(has_true ? MSR_VMX_TRUE_PROCBASED : MSR_VMX_PROCBASED); return 0;
-    case 2:
-        /* The secondary-controls MSR exists only if primary bit 31 may be 1. */
-        if (!((hvf_rdmsr(MSR_VMX_PROCBASED) >> 63) & 1)) { *val = 0; return 0; }
-        *val = hvf_rdmsr(MSR_VMX_PROCBASED2);
+    uint32_t must1, may1;
+    for (unsigned i = 0; i < HVF_NCTL; i++) {
+        if (ctl_rules[i].cap != field) continue;
+        (void)ctl_limits(&ctl_rules[i], &must1, &may1);
+        *val = ((uint64_t)may1 << 32) | must1;
         return 0;
-    case 3: *val = hvf_rdmsr(has_true ? MSR_VMX_TRUE_ENTRY : MSR_VMX_ENTRY); return 0;
-    case 4: *val = hvf_rdmsr(has_true ? MSR_VMX_TRUE_EXIT  : MSR_VMX_EXIT);  return 0;
-    default: return 1;
     }
+    return 1;
+}
+
+/* ---- VM entry and exit ------------------------------------------------ */
+
+struct hvf_dtr { uint16_t limit; uint64_t base; } __attribute__((packed));
+
+#define RD_CR(n) static inline uint64_t rd_cr##n(void) { \
+    uint64_t v; __asm__ __volatile__("mov %%cr" #n ", %0" : "=r"(v)); return v; }
+RD_CR(0) RD_CR(3) RD_CR(4)
+#define RD_SEG(s) static inline uint16_t rd_##s(void) { \
+    uint16_t v; __asm__ __volatile__("movw %%" #s ", %0" : "=r"(v)); return v; }
+RD_SEG(cs) RD_SEG(ss) RD_SEG(ds) RD_SEG(es) RD_SEG(fs) RD_SEG(gs)
+static inline uint16_t rd_tr(void)   { uint16_t v; __asm__ __volatile__("str %0"  : "=r"(v)); return v; }
+static inline uint16_t rd_ldtr(void) { uint16_t v; __asm__ __volatile__("sldt %0" : "=r"(v)); return v; }
+static inline uint64_t rd_dr7(void)  { uint64_t v; __asm__ __volatile__("mov %%dr7, %0" : "=r"(v)); return v; }
+static inline void wr_dr7(uint64_t v) { __asm__ __volatile__("mov %0, %%dr7" : : "r"(v)); }
+
+/* int hvf_vmx_enter(uint64_t *gpr)
+   gpr is the vcpu's shadow array, indexed by hv_x86_reg_t (slot * 8 below).
+   Records the stack pointer and the exit label as the host's RSP and RIP,
+   loads the guest's general registers and enters. Returns 0 after a VM exit
+   with the guest's registers stored back, 1 if the entry itself failed
+   (VMfail: nothing ran, nothing changed). Shape follows NetBSD NVMM's
+   vmx_vmlaunch / vmx_resume_rip; no code is taken from it. */
+int hvf_vmx_enter(uint64_t *gpr);
+__asm__(
+"    .text\n"
+"    .globl _hvf_vmx_enter\n"
+"    .p2align 4\n"
+"_hvf_vmx_enter:\n"
+"    pushq %rbp\n"
+"    pushq %rbx\n"
+"    pushq %r12\n"
+"    pushq %r13\n"
+"    pushq %r14\n"
+"    pushq %r15\n"
+"    pushq %rdi\n"                      /* the exit path finds gpr here */
+"    movl  $0x6c14, %eax\n"             /* HOST_RSP */
+"    vmwrite %rsp, %rax\n"
+"    jna   Lhvf_vmx_fail\n"
+"    leaq  Lhvf_vmx_exit(%rip), %rcx\n"
+"    movl  $0x6c16, %eax\n"             /* HOST_RIP */
+"    vmwrite %rcx, %rax\n"
+"    jna   Lhvf_vmx_fail\n"
+"    movq  16(%rdi), %rax\n"
+"    movq  24(%rdi), %rcx\n"
+"    movq  32(%rdi), %rdx\n"
+"    movq  40(%rdi), %rbx\n"
+"    movq  48(%rdi), %rsi\n"
+"    movq  72(%rdi), %rbp\n"
+"    movq  80(%rdi), %r8\n"
+"    movq  88(%rdi), %r9\n"
+"    movq  96(%rdi), %r10\n"
+"    movq  104(%rdi), %r11\n"
+"    movq  112(%rdi), %r12\n"
+"    movq  120(%rdi), %r13\n"
+"    movq  128(%rdi), %r14\n"
+"    movq  136(%rdi), %r15\n"
+"    movq  56(%rdi), %rdi\n"
+"    vmlaunch\n"
+"Lhvf_vmx_fail:\n"                      /* VMLAUNCH fell through */
+"    popq  %rdi\n"
+"    popq  %r15\n"
+"    popq  %r14\n"
+"    popq  %r13\n"
+"    popq  %r12\n"
+"    popq  %rbx\n"
+"    popq  %rbp\n"
+"    movl  $1, %eax\n"
+"    ret\n"
+"Lhvf_vmx_exit:\n"                      /* VM exit: RSP is HOST_RSP */
+"    xchgq %rdi, (%rsp)\n"              /* rdi = gpr, stack top = guest RDI */
+"    movq  %rax, 16(%rdi)\n"
+"    movq  %rcx, 24(%rdi)\n"
+"    movq  %rdx, 32(%rdi)\n"
+"    movq  %rbx, 40(%rdi)\n"
+"    movq  %rsi, 48(%rdi)\n"
+"    movq  %rbp, 72(%rdi)\n"
+"    movq  %r8,  80(%rdi)\n"
+"    movq  %r9,  88(%rdi)\n"
+"    movq  %r10, 96(%rdi)\n"
+"    movq  %r11, 104(%rdi)\n"
+"    movq  %r12, 112(%rdi)\n"
+"    movq  %r13, 120(%rdi)\n"
+"    movq  %r14, 128(%rdi)\n"
+"    movq  %r15, 136(%rdi)\n"
+"    popq  56(%rdi)\n"                  /* guest RDI */
+"    popq  %r15\n"
+"    popq  %r14\n"
+"    popq  %r13\n"
+"    popq  %r12\n"
+"    popq  %rbx\n"
+"    popq  %rbp\n"
+"    xorl  %eax, %eax\n"
+"    ret\n"
+);
+
+/* Caller has the VMCS loaded and interrupts off. Host state is read live on
+   every entry: CR3 belongs to the calling task, CR0.TS follows FPU use, and
+   the GDT, TSS and GS base are this CPU's. Wrong values here do not fail the
+   entry, they reset the machine at the exit. */
+static int host_state_write(void) {
+    struct hvf_dtr gdtr, idtr;
+    uint16_t tr = rd_tr();
+    const uint64_t *tss_desc;
+    uint64_t tr_base;
+    int bad = 0;
+
+    __asm__ __volatile__("sgdt %0" : "=m"(gdtr));
+    __asm__ __volatile__("sidt %0" : "=m"(idtr));
+    /* In long mode a TSS descriptor is 16 bytes: base 23:0 and 31:24 in the
+       first quadword, base 63:32 in the low half of the second. */
+    tss_desc = (const uint64_t *)(gdtr.base + (tr & ~7u));
+    tr_base = ((tss_desc[0] >> 16) & 0xffffffull)
+            | (((tss_desc[0] >> 56) & 0xffull) << 24)
+            | ((tss_desc[1] & 0xffffffffull) << 32);
+
+    bad |= vmx_vmwrite(0x6c00, rd_cr0());
+    bad |= vmx_vmwrite(0x6c02, rd_cr3());
+    bad |= vmx_vmwrite(0x6c04, rd_cr4());
+    /* Host selector fields must have RPL 0 and TI 0. */
+    bad |= vmx_vmwrite(0x0c00, rd_es() & ~7u);
+    bad |= vmx_vmwrite(0x0c02, rd_cs() & ~7u);
+    bad |= vmx_vmwrite(0x0c04, rd_ss() & ~7u);
+    bad |= vmx_vmwrite(0x0c06, rd_ds() & ~7u);
+    bad |= vmx_vmwrite(0x0c08, rd_fs() & ~7u);
+    bad |= vmx_vmwrite(0x0c0a, rd_gs() & ~7u);
+    bad |= vmx_vmwrite(0x0c0c, tr & ~7u);
+    bad |= vmx_vmwrite(0x6c06, hvf_rdmsr(MSR_FS_BASE));
+    bad |= vmx_vmwrite(0x6c08, hvf_rdmsr(MSR_GS_BASE));
+    bad |= vmx_vmwrite(0x6c0a, tr_base);
+    bad |= vmx_vmwrite(0x6c0c, gdtr.base);
+    bad |= vmx_vmwrite(0x6c0e, idtr.base);
+    bad |= vmx_vmwrite(0x4c00, hvf_rdmsr(MSR_SYSENTER_CS));
+    bad |= vmx_vmwrite(0x6c10, hvf_rdmsr(MSR_SYSENTER_ESP));
+    bad |= vmx_vmwrite(0x6c12, hvf_rdmsr(MSR_SYSENTER_EIP));
+    if (ctl_has_efer()) bad |= vmx_vmwrite(0x2c02, hvf_rdmsr(MSR_EFER));
+    return bad;
 }
 
 int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
                      uint32_t *exit_reason, uint64_t *qualification) {
-    (void)vm; (void)vcpu;
+    struct hvf_vcpu *v = vcpu_get(vm, vcpu);
+    struct hvf_dtr gdtr, idtr;
+    uint16_t ldtr, ds, es, fs, gs;
+    uint64_t dr7, debugctl, eptp, reason = 0, qual = 0, info = 0, err = 0;
+    uint64_t invept_type;
+    int bad = 0, fail;
+
     *exit_reason = 0;
     *qualification = 0;
+    if (!v) return 1;
+    eptp = hvf_ept_pointer(&vm->ept);
+    invept_type = (hvf_rdmsr(MSR_VMX_EPT_VPID_CAP) & (1ull << 26)) ? 2 : 1;
+
+    if (vmcs_enter(v)) return 1;
+
+    /* A VM exit leaves DS, ES, FS and GS holding the host selector fields,
+       which cannot carry RPL or TI bits. DS and ES are put back below. FS and
+       GS cannot be reloaded without wiping their bases, and GS's base is this
+       CPU's kernel data, so a caller whose FS or GS would change is refused. */
+    ds = rd_ds(); es = rd_es(); fs = rd_fs(); gs = rd_gs();
+    if ((fs & 7) || (gs & 7)) {
+        vmcs_leave(v);
+        printf("hvf: refusing entry with fs=%#x gs=%#x\n", fs, gs);
+        return 1;
+    }
+
+    bad |= ctl_apply_all();
+    bad |= vmx_vmwrite(0x201a, eptp);       /* EPT pointer */
+    bad |= vmx_vmwrite(0x2800, ~0ull);      /* VMCS link pointer: none */
+    bad |= vmx_vmwrite(0x400a, 0);          /* CR3-target count */
+    bad |= vmx_vmwrite(0x400e, 0);          /* exit MSR-store count */
+    bad |= vmx_vmwrite(0x4010, 0);          /* exit MSR-load count */
+    bad |= vmx_vmwrite(0x4014, 0);          /* entry MSR-load count */
+    bad |= host_state_write();
+    /* The paging-structure pages may have belonged to an earlier VM with the
+       same PML4 address, so cached guest-physical mappings cannot be trusted. */
+    bad |= vmx_invept(invept_type, eptp);
+    if (bad) {
+        vmcs_leave(v);
+        printf("hvf: entry setup failed\n");
+        return 1;
+    }
+
+    /* What a VM exit destroys: both descriptor-table limits become 0xffff,
+       LDTR becomes null, DR7 becomes 0x400, IA32_DEBUGCTL becomes 0. */
+    __asm__ __volatile__("sgdt %0" : "=m"(gdtr));
+    __asm__ __volatile__("sidt %0" : "=m"(idtr));
+    ldtr = rd_ldtr();
+    dr7 = rd_dr7();
+    debugctl = hvf_rdmsr(MSR_DEBUGCTL);
+
+    fail = hvf_vmx_enter(v->gpr);
+
+    if (!fail) {
+        __asm__ __volatile__("lgdt %0" : : "m"(gdtr));
+        __asm__ __volatile__("lidt %0" : : "m"(idtr));
+        /* LDTR first: the saved DS or ES may select from the LDT. */
+        __asm__ __volatile__("lldt %0" : : "r"(ldtr));
+        __asm__ __volatile__("movw %0, %%ds" : : "r"(ds));
+        __asm__ __volatile__("movw %0, %%es" : : "r"(es));
+        wr_dr7(dr7);
+        if (debugctl) hvf_wrmsr(MSR_DEBUGCTL, debugctl);
+        (void)vmx_vmread(0x4402, &reason);
+        (void)vmx_vmread(0x6400, &qual);
+        /* NMI exiting took an NMI meant for the host. Deliver it: valid bit
+           31, type (bits 10:8) 2. */
+        if ((reason & 0xffff) == 0 && !(reason & (1ull << 31))) {
+            (void)vmx_vmread(0x4404, &info);
+            if ((info & (1ull << 31)) && ((info >> 8) & 7) == 2)
+                __asm__ __volatile__("int $2");
+        }
+    } else {
+        (void)vmx_vmread(0x4400, &err);     /* VM-instruction error */
+    }
+    /* Turns interrupts back on, which delivers the external interrupt that
+       caused a reason-1 exit. */
+    vmcs_leave(v);
+
+    if (fail) {
+        printf("hvf: VMLAUNCH failed, VM-instruction error %llu\n", err);
+        return 1;
+    }
+    *exit_reason = (uint32_t)reason;
+    *qualification = qual;
     return 0;
 }

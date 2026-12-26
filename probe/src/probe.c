@@ -56,7 +56,6 @@ int main(void) {
 
     void *guest_page = NULL;
     CHECK(posix_memalign(&guest_page, 0x1000, 0x1000) == 0, "alloc guest page");
-    for (int i = 0; i < 0x1000; i++) ((unsigned char *)guest_page)[i] = 0xf4; /* HLT filler */
     CHECK(!OK(hv_vm_map((char *)guest_page + 8, 0x1000, 0x1000,
                         HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
           "hv_vm_map refuses an unaligned address");
@@ -65,6 +64,99 @@ int main(void) {
     CHECK(OK(hv_vm_map(guest_page, 0x1000, 0x1000,
                        HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
           "hv_vm_map guest page at GPA 0x1000");
+
+    unsigned char *g = (unsigned char *)guest_page;
+    g[0] = 0x0f; g[1] = 0xa2;   /* cpuid */
+    g[2] = 0xf4;                /* hlt   */
+    g[3] = 0x43;                /* inc %bx */
+    g[4] = 0xf4;                /* hlt   */
+
+    #define CAP2CTRL(cap, want) ((uint32_t)(((want) | ((cap) & 0xffffffffu)) & ((cap) >> 32)))
+    #define W(field, val) CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, (field), (val))), "vmwrite " #field)
+    uint64_t cpin = 0, cproc = 0, cproc2 = 0, centry = 0, cexit = 0;
+    hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &cpin);
+    hv_vmx_read_capability(HV_VMX_CAP_PROCBASED, &cproc);
+    hv_vmx_read_capability(HV_VMX_CAP_PROCBASED2, &cproc2);
+    hv_vmx_read_capability(HV_VMX_CAP_ENTRY, &centry);
+    hv_vmx_read_capability(HV_VMX_CAP_EXIT, &cexit);
+
+    W(0x4000, CAP2CTRL(cpin, 0));                          /* pin-based */
+    W(0x4002, CAP2CTRL(cproc, (1u << 7) | (1u << 31)));    /* HLT exiting, secondary ctls */
+    W(0x401e, CAP2CTRL(cproc2, (1u << 1) | (1u << 7)));    /* EPT, unrestricted guest */
+    W(0x4012, CAP2CTRL(centry, 0));                        /* entry */
+    W(0x400c, CAP2CTRL(cexit, 0));                         /* exit */
+    W(0x4004, 0xffffffff);                                 /* exception bitmap: all */
+    W(0x6000, 0x60000000); W(0x6004, 0x60000000);          /* CR0 mask, shadow */
+    W(0x6002, 0);          W(0x6006, 0);                   /* CR4 mask, shadow */
+
+    /* Real-mode segments: selector, base, limit, access rights. */
+    static const struct { uint32_t sel, base, lim, ar; uint32_t arval; } seg[] = {
+        {0x802, 0x6808, 0x4802, 0x4816, 0x9b},   /* CS */
+        {0x800, 0x6806, 0x4800, 0x4814, 0x93},   /* ES */
+        {0x804, 0x680a, 0x4804, 0x4818, 0x93},   /* SS */
+        {0x806, 0x680c, 0x4806, 0x481a, 0x93},   /* DS */
+        {0x808, 0x680e, 0x4808, 0x481c, 0x93},   /* FS */
+        {0x80a, 0x6810, 0x480a, 0x481e, 0x93},   /* GS */
+        {0x80c, 0x6812, 0x480c, 0x4820, 0x10000},/* LDTR: unusable */
+        {0x80e, 0x6814, 0x480e, 0x4822, 0x83},   /* TR: busy 16-bit TSS */
+    };
+    for (unsigned i = 0; i < sizeof seg / sizeof seg[0]; i++) {
+        W(seg[i].sel, 0); W(seg[i].base, 0);
+        W(seg[i].lim, seg[i].arval == 0x10000 ? 0 : 0xffff);
+        W(seg[i].ar, seg[i].arval);
+    }
+    W(0x6816, 0); W(0x4810, 0);     /* GDTR base, limit */
+    W(0x6818, 0); W(0x4812, 0);     /* IDTR base, limit */
+    W(0x6800, 0x20);                /* CR0: NE only (PE=PG=0 needs unrestricted guest) */
+    W(0x6802, 0);                   /* CR3 */
+    W(0x6804, 0x2000);              /* CR4: VMXE */
+    W(0x681a, 0x400);               /* DR7 */
+    W(0x4824, 0); W(0x4826, 0);     /* interruptibility, activity state */
+    W(0x4016, 0);                   /* VM-entry interruption info: nothing to inject */
+    W(0x6822, 0);                   /* pending debug exceptions */
+    W(0x6824, 0); W(0x6826, 0);     /* guest SYSENTER_ESP, SYSENTER_EIP */
+    W(0x2802, 0);                   /* guest IA32_DEBUGCTL */
+
+    CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RIP, 0x1000)), "set guest RIP");
+    CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RFLAGS, 0x2)), "set guest RFLAGS");
+    CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RSP, 0x0)), "set guest RSP");
+    CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RBX, 0x1122334455667788ull)), "set guest RBX");
+
+    /* hv_vcpu_run returns on every exit, including ones caused by host
+       interrupts (reason 1). Loop past those. */
+    uint64_t reason = 0, rip = 0, len = 0, rbx = 0;
+    #define RUN_TO_GUEST_EXIT() do { int n = 0; do { \
+            if (!OK(hv_vcpu_run(vcpu))) { reason = ~0ull; break; } \
+            hv_vmx_vcpu_read_vmcs(vcpu, 0x4402, &reason); \
+        } while ((reason & 0xffff) == 1 && !(reason >> 31 & 1) && ++n < 10000); } while (0)
+
+    RUN_TO_GUEST_EXIT();
+    if (reason >> 31 & 1) printf("VM-entry failed, reason 0x%llx\n", (unsigned long long)reason);
+    CHECK((reason & 0x8000ffff) == 10, "first exit is CPUID(10)");
+    CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RIP, &rip)) && rip == 0x1000,
+          "RIP still at the CPUID instruction");
+    CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x440c, &len)) && len == 2,
+          "exit instruction length is 2");
+    CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RBX, &rbx)) && rbx == 0x1122334455667788ull,
+          "RBX survived entry and exit");
+
+    /* Do what a VMM does: skip the instruction and re-enter. */
+    CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RIP, rip + len)), "advance RIP");
+    RUN_TO_GUEST_EXIT();
+    CHECK((reason & 0x8000ffff) == 12, "second exit is HLT(12)");
+    CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RIP, &rip)) && rip == 0x1002,
+          "RIP at the HLT instruction");
+
+    /* The guest changes a register itself, so the value must have reached the
+       CPU on entry and come back on exit. */
+    CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x440c, &len)) && len == 1, "HLT length is 1");
+    CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RIP, rip + len)), "advance RIP past HLT");
+    RUN_TO_GUEST_EXIT();
+    CHECK((reason & 0x8000ffff) == 12, "third exit is HLT(12)");
+    CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RIP, &rip)) && rip == 0x1004,
+          "RIP at the second HLT");
+    CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RBX, &rbx)) && rbx == 0x1122334455667789ull,
+          "guest INC reached RBX");
 
     CHECK(OK(hv_vcpu_destroy(vcpu)), "hv_vcpu_destroy");
     CHECK(OK(hv_vm_destroy()), "hv_vm_destroy");
