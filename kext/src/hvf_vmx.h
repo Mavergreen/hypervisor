@@ -1,0 +1,27 @@
+#ifndef HVF_VMX_H
+#define HVF_VMX_H
+#include <stdint.h>
+#include <mach/mach_types.h>   /* task_t */
+
+struct hvf_vm;
+
+/* Returns 0 on success, non-zero errno-style on failure.
+ * Mock (Phase 1) and real (Phase 2) both implement this exact interface. */
+int  hvf_vmx_global_init(void);
+void hvf_vmx_global_fini(void);
+
+int  hvf_vmx_vm_create(struct hvf_vm **vm);
+void hvf_vmx_vm_destroy(struct hvf_vm *vm);
+int  hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
+                    uint64_t size, uint32_t flags, task_t task);
+int  hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid);
+void hvf_vmx_vcpu_destroy(struct hvf_vm *vm, uint32_t vcpuid);
+int  hvf_vmx_reg_read (struct hvf_vm *vm, uint32_t vcpu, uint32_t reg,   uint64_t *val);
+int  hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg,   uint64_t  val);
+int  hvf_vmx_vmcs_read (struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t *val);
+int  hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t  val);
+int  hvf_vmx_cap_read(uint32_t field, uint64_t *val);
+int  hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
+                      uint32_t *exit_reason, uint64_t *qualification);
+
+#endif
