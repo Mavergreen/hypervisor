@@ -1,0 +1,110 @@
+#include <Hypervisor/hv.h>
+#include <Hypervisor/hv_vmx.h>
+#include "hvf_ioctl.h"
+
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include <string.h>
+
+static int g_fd = -1;
+
+static hv_return_t ensure_open(void) {
+    if (g_fd >= 0) return HV_SUCCESS;
+    g_fd = open("/dev/hvf", O_RDWR);
+    return (g_fd >= 0) ? HV_SUCCESS : HV_NO_DEVICE;
+}
+
+static hv_return_t do_ioctl(unsigned long req, void *arg) {
+    if (ioctl(g_fd, req, arg) != 0) return HV_ERROR;
+    return HV_SUCCESS;
+}
+
+hv_return_t hv_vm_create(hv_vm_options_t flags) {
+    (void)flags;
+    hv_return_t r = ensure_open();
+    if (r != HV_SUCCESS) return r;
+    return do_ioctl(HVF_IOC_VM_CREATE, 0);
+}
+
+hv_return_t hv_vm_destroy(void) {
+    if (g_fd < 0) return HV_SUCCESS;
+    hv_return_t r = do_ioctl(HVF_IOC_VM_DESTROY, 0);
+    close(g_fd); g_fd = -1;
+    return r;
+}
+
+hv_return_t hv_vm_map(hv_uvaddr_t uva, hv_gpaddr_t gpa, size_t size, hv_memory_flags_t flags) {
+    struct hvf_map_args a; memset(&a, 0, sizeof a);
+    a.uva = (uint64_t)(uintptr_t)uva; a.gpa = gpa; a.size = size; a.flags = (uint32_t)flags;
+    return do_ioctl(HVF_IOC_VM_MAP, &a);
+}
+
+hv_return_t hv_vcpu_create(hv_vcpuid_t *vcpu, hv_vcpu_options_t flags) {
+    (void)flags;
+    struct hvf_vcpu_args a; memset(&a, 0, sizeof a);
+    hv_return_t r = do_ioctl(HVF_IOC_VCPU_CREATE, &a);
+    if (r == HV_SUCCESS) *vcpu = a.vcpu;
+    return r;
+}
+
+hv_return_t hv_vcpu_destroy(hv_vcpuid_t vcpu) {
+    struct hvf_vcpu_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu;
+    return do_ioctl(HVF_IOC_VCPU_DESTROY, &a);
+}
+
+hv_return_t hv_vcpu_read_register(hv_vcpuid_t vcpu, hv_x86_reg_t reg, uint64_t *value) {
+    struct hvf_reg_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu; a.reg = reg;
+    hv_return_t r = do_ioctl(HVF_IOC_REG_READ, &a);
+    if (r == HV_SUCCESS) *value = a.value;
+    return r;
+}
+
+hv_return_t hv_vcpu_write_register(hv_vcpuid_t vcpu, hv_x86_reg_t reg, uint64_t value) {
+    struct hvf_reg_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu; a.reg = reg; a.value = value;
+    return do_ioctl(HVF_IOC_REG_WRITE, &a);
+}
+
+hv_return_t hv_vmx_vcpu_read_vmcs(hv_vcpuid_t vcpu, uint32_t field, uint64_t *value) {
+    struct hvf_vmcs_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu; a.field = field;
+    hv_return_t r = do_ioctl(HVF_IOC_VMCS_READ, &a);
+    if (r == HV_SUCCESS) *value = a.value;
+    return r;
+}
+
+hv_return_t hv_vmx_vcpu_write_vmcs(hv_vcpuid_t vcpu, uint32_t field, uint64_t value) {
+    struct hvf_vmcs_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu; a.field = field; a.value = value;
+    return do_ioctl(HVF_IOC_VMCS_WRITE, &a);
+}
+
+hv_return_t hv_vmx_read_capability(hv_vmx_capability_t field, uint64_t *value) {
+    hv_return_t r = ensure_open();
+    if (r != HV_SUCCESS) return r;
+    struct hvf_cap_args a; memset(&a, 0, sizeof a); a.field = field;
+    r = do_ioctl(HVF_IOC_CAP_READ, &a);
+    if (r == HV_SUCCESS) *value = a.value;
+    return r;
+}
+
+hv_return_t hv_vcpu_run(hv_vcpuid_t vcpu) {
+    struct hvf_run_args a; memset(&a, 0, sizeof a); a.vcpu = vcpu;
+    return do_ioctl(HVF_IOC_VCPU_RUN, &a);
+}
+
+/* Not implemented in this slice. Present so HVF clients link. */
+#define UNSUP(decl) hv_return_t decl { return HV_UNSUPPORTED; }
+#define U __attribute__((unused))
+UNSUP(hv_vm_unmap(U hv_gpaddr_t gpa, U size_t size))
+UNSUP(hv_vm_protect(U hv_gpaddr_t gpa, U size_t size, U hv_memory_flags_t flags))
+UNSUP(hv_vm_sync_tsc(U uint64_t tsc))
+UNSUP(hv_vcpu_read_fpstate(U hv_vcpuid_t vcpu, U void *buffer, U size_t size))
+UNSUP(hv_vcpu_write_fpstate(U hv_vcpuid_t vcpu, U void *buffer, U size_t size))
+UNSUP(hv_vcpu_enable_native_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U bool enable))
+UNSUP(hv_vcpu_read_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U uint64_t *value))
+UNSUP(hv_vcpu_write_msr(U hv_vcpuid_t vcpu, U uint32_t msr, U uint64_t value))
+UNSUP(hv_vcpu_flush(U hv_vcpuid_t vcpu))
+UNSUP(hv_vcpu_invalidate_tlb(U hv_vcpuid_t vcpu))
+UNSUP(hv_vcpu_interrupt(U hv_vcpuid_t *vcpus, U unsigned int vcpu_count))
+UNSUP(hv_vcpu_get_exec_time(U hv_vcpuid_t vcpu, U uint64_t *time))
+UNSUP(hv_vcpu_run_until(U hv_vcpuid_t vcpu, U uint64_t deadline))
+UNSUP(hv_vmx_vcpu_set_apic_address(U hv_vcpuid_t vcpu, U hv_gpaddr_t gpa))
