@@ -65,11 +65,8 @@ static double kick_once(struct testvm *t, useconds_t delay, int signal_it, const
     CHECK((reason & 0x8000ffff) == 1, msg);
     snprintf(msg, sizeof msg, "kick (%s): the vcpu ran until it was kicked", what);
     CHECK(k.at && ran >= delay / 1000.0 * 0.8, msg);
-    snprintf(msg, sizeof msg, "kick (%s): back promptly (100 ms; 2 s on repeat iterations)", what);
-    /* Repeat iterations exist to run under load, where the kicked thread
-       can wait several scheduler quanta for a CPU (101 ms seen once in
-       about 9000 kicks with both CPUs saturated). */
-    double limit = quiet ? 2000 : 100;
+    snprintf(msg, sizeof msg, "kick (%s): back within 100 ms (2 s in a soak)", what);
+    double limit = PROMPT(100);
     CHECK(lat >= 0 && lat < limit, msg);
     if (!(lat >= 0 && lat < limit) || !(k.at && ran >= delay / 1000.0 * 0.8))
         printf("  kick sent %s, run lasted %.3f ms, returned %.3f ms after the kick\n",
@@ -95,8 +92,8 @@ void t_kick(void) {
     t0 = mach_absolute_time();
     CHECK(OK(hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER)), "kick: run-until after an early kick");
     double early = ms_since(t0);
-    CHECK(early < 20, "kick: an early kick returns the next run at once");
-    if (early >= 20) printf("  it took %.3f ms\n", early);
+    CHECK(early < PROMPT(20), "kick: an early kick returns the next run at once");
+    if (early >= PROMPT(20)) printf("  it took %.3f ms\n", early);
     hv_vmx_vcpu_read_vmcs(t.vcpu, 0x4402, &reason);
     CHECK((reason & 0x8000ffff) == 1, "kick: an early kick reads as exit reason 1");
 
@@ -138,8 +135,8 @@ void t_kick(void) {
     (void)hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER);
     double lat = k.at ? ms_since(k.at) : -1;
     pthread_join(th, NULL);
-    CHECK(lat >= 0 && lat < 200, "destroy during run: the run returns within 200 ms");
-    if (!(lat >= 0 && lat < 200)) printf("  it took %.3f ms\n", lat);
+    CHECK(lat >= 0 && lat < PROMPT(200), "destroy during run: the run returns within 200 ms (2 s in a soak)");
+    if (!(lat >= 0 && lat < PROMPT(200))) printf("  it took %.3f ms\n", lat);
     CHECK(OK(hv_vm_destroy()), "destroy during run: the VM is then destroyed");
     free(t.page);
 
@@ -152,7 +149,7 @@ void t_kick(void) {
     (void)hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER);
     lat = k2.at ? ms_since(k2.at) : -1;
     pthread_join(th, NULL);
-    CHECK(lat >= 0 && lat < 200, "VM destroy during run: the run returns within 200 ms");
+    CHECK(lat >= 0 && lat < PROMPT(200), "VM destroy during run: the run returns within 200 ms (2 s in a soak)");
     CHECK(OK(k2.ret), "VM destroy during run: the destroy succeeds");
     free(t.page);
 }

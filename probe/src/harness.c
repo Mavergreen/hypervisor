@@ -1,6 +1,6 @@
 #include "harness.h"
 
-int failures = 0, oracle = 0, mock = 0, quiet = 0;
+int failures = 0, oracle = 0, mock = 0, quiet = 0, soak = 0;
 
 const struct segfields seg_fields[8] = {
     {0x802, 0x6808, 0x4802, 0x4816},   /* CS */

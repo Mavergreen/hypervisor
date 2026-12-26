@@ -15,6 +15,12 @@ extern int failures;
 extern int oracle;   /* --oracle: Apple's framework; skip checks of our kext's own limits */
 extern int mock;     /* the kext is the Phase 1 mock: only the call protocol is real */
 extern int quiet;    /* repeat runs print failures only */
+/* How long, in ms, something may take that should be prompt: ms on a single
+   run; 2 s when iterating, which is done under load. With no VM at all, a
+   spinning thread in the dev guest was seen to lose the CPU for 331 ms (two
+   `yes` and an awk beside it). */
+extern int soak;
+#define PROMPT(ms) (soak ? 2000 : (ms))
 
 #define CHECK(cond, msg) do { \
     if (cond) { if (!quiet) printf("PASS: %s\n", msg); } \

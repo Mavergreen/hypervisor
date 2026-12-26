@@ -115,10 +115,8 @@ void t_mem(void) {
     hv_vmx_vcpu_read_vmcs(t.vcpu, 0x4402, &reason);
     CHECK(OK(r) && OK(u.ret) && (reason & 0x8000ffff) == 48,
           "mem: unmap under a running vcpu ends its run with an EPT violation");
-    /* Repeat iterations exist to run under load, where either thread can
-       wait several scheduler quanta for a CPU. */
-    double limit = quiet ? 2000 : 200;
-    CHECK(ms >= 0 && ms < limit, "mem: promptly (200 ms; 2 s on repeat iterations under load)");
+    double limit = PROMPT(200);
+    CHECK(ms >= 0 && ms < limit, "mem: within 200 ms (2 s in a soak)");
     if (!(ms >= 0 && ms < limit)) printf("  it took %.3f ms\n", ms);
     if (!quiet) printf("unmap under a running vcpu: the run returned %.3f ms after the call started\n", ms);
 

@@ -49,6 +49,7 @@ int main(int argc, char **argv) {
     mock = OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &cap)) && (cap >> 32) == 0x4d4f434b;
     if (mock) printf("mock kext: checking the call protocol only\n");
     if (spin) return spin_forever();
+    soak = n > 1;
     for (done = 0; done < n && !failures; done++) {
         quiet = done > 0;
         alarm(60);                  /* a test that hangs fails by signal */
