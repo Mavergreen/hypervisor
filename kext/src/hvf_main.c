@@ -122,19 +122,28 @@ static struct cdevsw hvf_cdevsw = {
 kern_return_t hvf_start(kmod_info_t *ki, void *d) {
     (void)ki; (void)d;
     g_lck_grp = lck_grp_alloc_init("hvf", LCK_GRP_ATTR_NULL);
+    if (!g_lck_grp) return KERN_FAILURE;
     g_lock = lck_mtx_alloc_init(g_lck_grp, LCK_ATTR_NULL);
-    if (hvf_vmx_global_init() != 0) return KERN_FAILURE;
+    if (!g_lock) goto fail_grp;
+    if (hvf_vmx_global_init() != 0) goto fail_lock;
     g_major = cdevsw_add(-1, &hvf_cdevsw);
-    if (g_major < 0) { hvf_vmx_global_fini(); return KERN_FAILURE; }
+    if (g_major < 0) goto fail_vmx;
     g_devfs_node = devfs_make_node(makedev(g_major, 0), DEVFS_CHAR,
                                    UID_ROOT, GID_WHEEL, 0600, "hvf");
     if (!g_devfs_node) {
         cdevsw_remove(g_major, &hvf_cdevsw);
-        hvf_vmx_global_fini();
-        return KERN_FAILURE;
+        g_major = -1;
+        goto fail_vmx;
     }
     printf("hvf: loaded, /dev/hvf major=%d\n", g_major);
     return KERN_SUCCESS;
+fail_vmx:
+    hvf_vmx_global_fini();
+fail_lock:
+    lck_mtx_free(g_lock, g_lck_grp); g_lock = NULL;
+fail_grp:
+    lck_grp_free(g_lck_grp); g_lck_grp = NULL;
+    return KERN_FAILURE;
 }
 
 kern_return_t hvf_stop(kmod_info_t *ki, void *d) {

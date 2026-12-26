@@ -16,6 +16,7 @@
 #define REG_RAX    2
 #define REG_RSP    8
 #define REG_R15    17
+#define REG_CR2    38
 #define HVF_NGPR   (REG_R15 + 1)
 
 #define VMCS_PIN_CTLS      0x4000
@@ -60,6 +61,7 @@ struct hvf_vcpu {
     int             used;
     struct hvf_page vmcs;
     uint64_t        gpr[HVF_NGPR];
+    uint64_t        cr2;            /* not a VMCS field: carried by hand */
     /* Valid between vmcs_enter and vmcs_leave. */
     boolean_t       saved_intr;
     uint64_t        prev_vmcs;
@@ -69,6 +71,7 @@ struct hvf_vm {
     struct hvf_vcpu vcpu[HVF_MAX_VCPU];
     struct hvf_ept  ept;
     struct hvf_pin  pin[HVF_MAX_PINS];   /* guest memory, wired while mapped */
+    uint64_t        pin_gpa[HVF_MAX_PINS], pin_size[HVF_MAX_PINS];
     int             npins;
 };
 
@@ -299,6 +302,14 @@ int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
     if (flags & 4) perms |= HVF_EPT_X;
     if ((flags & ~7u) || !(perms & HVF_EPT_R)) return 1;
     if (vm->npins >= HVF_MAX_PINS) return 1;
+    /* There is no unmap yet, so a second mapping of a guest page would
+       leave the first one's memory wired with nothing pointing at it. */
+    for (int i = 0; i < vm->npins; i++)
+        if (gpa < vm->pin_gpa[i] + vm->pin_size[i] && vm->pin_gpa[i] < gpa + size)
+            return 1;
+    /* Each remaining table maps at most 2 MiB. Refuse what cannot fit
+       before wiring it; the exact check is the rollback below. */
+    if ((size >> 21) > (uint64_t)(HVF_EPT_MAX_TABLES - vm->ept.ntables)) return 1;
     pin = &vm->pin[vm->npins];
     if (hvf_user_pin(pin, task, uva, size)) return 1;
     for (uint64_t off = 0; off < size; off += 0x1000) {
@@ -313,6 +324,8 @@ int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
             return 1;
         }
     }
+    vm->pin_gpa[vm->npins] = gpa;
+    vm->pin_size[vm->npins] = size;
     vm->npins++;
     return 0;
 }
@@ -355,7 +368,10 @@ void hvf_vmx_vcpu_destroy(struct hvf_vm *vm, uint32_t vcpu) {
 int hvf_vmx_vmcs_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t *val) {
     struct hvf_vcpu *v = vcpu_get(vm, vcpu);
     int fail;
-    if (!v || vmcs_enter(v)) return 1;
+    if (!v) return 1;
+    /* Host state and the EPT pointer are kernel addresses. */
+    if (field_is_kext_owned(field)) { *val = 0; return 0; }
+    if (vmcs_enter(v)) return 1;
     fail = vmx_vmread(field, val);
     vmcs_leave(v);
     return fail;
@@ -375,6 +391,9 @@ int hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_
        ignores the interrupts that are the host's only way back. */
     if (field == VMCS_ACTIVITY && val > 1) return 1;
     if (field == VMCS_EXC_BITMAP) val |= EXC_BITMAP_FORCED;
+    /* STAR and LSTAR are not switched, so a guest SYSCALL would use the
+       host's. With SCE clear it is #UD in the guest instead. */
+    if (field == VMCS_GUEST_EFER) val &= ~1ull;
     if (vmcs_enter(v)) return 1;
     fail = vmx_vmwrite(field, val);
     vmcs_leave(v);
@@ -394,6 +413,7 @@ int hvf_vmx_reg_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t *v
     uint32_t field = reg_vmcs_field(reg);
     if (!v) return 1;
     if (field) return hvf_vmx_vmcs_read(vm, vcpu, field, val);
+    if (reg == REG_CR2) { *val = v->cr2; return 0; }
     if (reg < REG_RAX || reg > REG_R15) return 1;
     *val = v->gpr[reg];
     return 0;
@@ -403,6 +423,7 @@ int hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t v
     uint32_t field = reg_vmcs_field(reg);
     if (!v) return 1;
     if (field) return hvf_vmx_vmcs_write(vm, vcpu, field, val);
+    if (reg == REG_CR2) { v->cr2 = val; return 0; }
     if (reg < REG_RAX || reg > REG_R15) return 1;
     v->gpr[reg] = val;
     return 0;
@@ -428,7 +449,9 @@ struct hvf_dtr { uint16_t limit; uint64_t base; } __attribute__((packed));
 
 #define RD_CR(n) static inline uint64_t rd_cr##n(void) { \
     uint64_t v; __asm__ __volatile__("mov %%cr" #n ", %0" : "=r"(v)); return v; }
-RD_CR(0) RD_CR(3) RD_CR(4)
+RD_CR(0) RD_CR(2) RD_CR(3) RD_CR(4)
+static inline void wr_cr2(uint64_t v) { __asm__ __volatile__("mov %0, %%cr2" : : "r"(v)); }
+static inline uint64_t rd_dr6(void)  { uint64_t v; __asm__ __volatile__("mov %%dr6, %0" : "=r"(v)); return v; }
 #define RD_SEG(s) static inline uint16_t rd_##s(void) { \
     uint16_t v; __asm__ __volatile__("movw %%" #s ", %0" : "=r"(v)); return v; }
 RD_SEG(cs) RD_SEG(ss) RD_SEG(ds) RD_SEG(es) RD_SEG(fs) RD_SEG(gs)
@@ -566,7 +589,7 @@ static int host_state_write(void) {
    after the restores. Any difference stops all further entries. */
 static const char *const host_item_name[] = {
     "GDTR base", "GDTR limit", "IDTR base", "IDTR limit", "LDTR", "TR",
-    "CS", "SS", "DS", "ES", "FS", "GS", "CR0", "CR3", "CR4", "DR7",
+    "CS", "SS", "DS", "ES", "FS", "GS", "CR0", "CR2", "CR3", "CR4", "DR6", "DR7",
     "EFER", "FS base", "GS base", "KERNEL_GS base",
     "SYSENTER_CS", "SYSENTER_ESP", "SYSENTER_EIP", "STAR", "LSTAR", "DEBUGCTL",
 };
@@ -582,7 +605,8 @@ static void host_snap_take(struct host_snap *h) {
     *p++ = rd_ldtr(); *p++ = rd_tr();
     *p++ = rd_cs(); *p++ = rd_ss(); *p++ = rd_ds(); *p++ = rd_es();
     *p++ = rd_fs(); *p++ = rd_gs();
-    *p++ = rd_cr0(); *p++ = rd_cr3(); *p++ = rd_cr4(); *p++ = rd_dr7();
+    *p++ = rd_cr0(); *p++ = rd_cr2(); *p++ = rd_cr3(); *p++ = rd_cr4();
+    *p++ = rd_dr6(); *p++ = rd_dr7();
     *p++ = hvf_rdmsr(MSR_EFER);
     *p++ = hvf_rdmsr(MSR_FS_BASE); *p++ = hvf_rdmsr(MSR_GS_BASE);
     *p++ = hvf_rdmsr(MSR_KERNEL_GS_BASE);
@@ -609,7 +633,7 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
     struct hvf_dtr gdtr, idtr;
     uint16_t ldtr, ds, es, fs, gs;
     uint64_t dr7, debugctl, eptp, reason = 0, qual = 0, info = 0, err = 0;
-    uint64_t invept_type, activity = 0, excbm = 0;
+    uint64_t invept_type, activity = 0, excbm = 0, efer = 0, host_cr2;
     struct host_snap before, after;
     uint32_t tr_limit;
     int bad = 0, fail, differ = -1;
@@ -635,9 +659,12 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
        GS cannot be reloaded without wiping their bases, and GS's base is this
        CPU's kernel data, so a caller whose FS or GS would change is refused. */
     ds = rd_ds(); es = rd_es(); fs = rd_fs(); gs = rd_gs();
-    if ((fs & 7) || (gs & 7)) {
+    /* A DS or ES that selects from the LDT is refused too: reloading it
+       after the exit would fault, with interrupts off, if the LDT entry it
+       was loaded from has since changed. */
+    if ((fs & 7) || (gs & 7) || (ds & 4) || (es & 4)) {
         vmcs_leave(v);
-        printf("hvf: refusing entry with fs=%#x gs=%#x\n", fs, gs);
+        printf("hvf: refusing entry with ds=%#x es=%#x fs=%#x gs=%#x\n", ds, es, fs, gs);
         return 1;
     }
 
@@ -647,6 +674,10 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
     bad |= activity > 1;
     bad |= vmx_vmread(VMCS_EXC_BITMAP, &excbm);
     bad |= vmx_vmwrite(VMCS_EXC_BITMAP, excbm | EXC_BITMAP_FORCED);
+    if (ctl_has_efer()) {
+        bad |= vmx_vmread(VMCS_GUEST_EFER, &efer);
+        bad |= vmx_vmwrite(VMCS_GUEST_EFER, efer & ~1ull);
+    }
     bad |= vmx_vmwrite(0x201a, eptp);       /* EPT pointer */
     bad |= vmx_vmwrite(0x2800, ~0ull);      /* VMCS link pointer: none */
     bad |= vmx_vmwrite(0x400a, 0);          /* CR3-target count */
@@ -671,8 +702,13 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
     dr7 = rd_dr7();
     debugctl = hvf_rdmsr(MSR_DEBUGCTL);
     host_snap_take(&before);
+    host_cr2 = rd_cr2();
+    wr_cr2(v->cr2);
 
     fail = hvf_vmx_enter(v->gpr);
+
+    if (!fail) v->cr2 = rd_cr2();
+    wr_cr2(host_cr2);
 
     if (!fail) {
         __asm__ __volatile__("lgdt %0" : : "m"(gdtr));
@@ -695,7 +731,13 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
             (void)vmx_vmread(0x4404, &info);
             if ((info & (1ull << 31)) && ((info >> 8) & 7) == 2)
                 __asm__ __volatile__("int $2");
+            /* Likewise a machine check (hardware exception, vector 18) that
+               the exception bitmap turned into an exit. */
+            if ((info & (1ull << 31)) && ((info >> 8) & 7) == 3 && (info & 0xff) == 18)
+                __asm__ __volatile__("int $18");
         }
+        /* Reason 41: a machine check during the entry itself. */
+        if ((reason & 0xffff) == 41) __asm__ __volatile__("int $18");
     } else {
         (void)vmx_vmread(0x4400, &err);     /* VM-instruction error */
     }

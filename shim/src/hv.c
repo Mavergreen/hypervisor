@@ -1,4 +1,5 @@
 #include <Hypervisor/hv.h>
+#include <errno.h>
 #include <Hypervisor/hv_vmx.h>
 #include "hvf_ioctl.h"
 
@@ -16,8 +17,8 @@ static hv_return_t ensure_open(void) {
 }
 
 static hv_return_t do_ioctl(unsigned long req, void *arg) {
-    if (ioctl(g_fd, req, arg) != 0) return HV_ERROR;
-    return HV_SUCCESS;
+    if (ioctl(g_fd, req, arg) == 0) return HV_SUCCESS;
+    return errno == EBUSY ? HV_BUSY : HV_ERROR;
 }
 
 hv_return_t hv_vm_create(hv_vm_options_t flags) {

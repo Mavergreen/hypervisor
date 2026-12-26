@@ -11,6 +11,7 @@
 
 static int failures = 0;
 static int oracle = 0;      /* --oracle: running on Apple's framework; skip checks of our kext's own limits */
+static int mock = 0;        /* the kext is the Phase 1 mock: only the call protocol is real */
 static int quiet = 0;       /* repeat runs print failures only */
 #define CHECK(cond, msg) do { \
     if (cond) { if (!quiet) printf("PASS: %s\n", msg); } \
@@ -67,11 +68,22 @@ static void run_once(int dump) {
     hv_vcpuid_t vcpu = 0;
     uint64_t v = 0;
 
+    /* The mock reports 0x4d4f434b ("MOCK") as allowed-1; hardware never does. */
+    mock = OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &v)) && (v >> 32) == 0x4d4f434b;
+    if (mock && !quiet) printf("mock kext: checking the call protocol only\n");
+
     CHECK(OK(hv_vm_create(HV_VM_DEFAULT)), "hv_vm_create");
     CHECK(OK(hv_vcpu_create(&vcpu, HV_VCPU_DEFAULT)), "hv_vcpu_create");
     if (dump) dump_initial(vcpu);
 
-    if (!oracle) {
+    if (!oracle)
+        CHECK(hv_vm_create(HV_VM_DEFAULT) == HV_BUSY, "second hv_vm_create is HV_BUSY");
+    if (!oracle && !mock) {
+        /* SYSCALL in a guest would jump to the host's LSTAR address. */
+        CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x2806, 1))
+              && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x2806, &v)) && !(v & 1),
+              "guest EFER.SCE is withheld");
+        hv_vmx_vcpu_write_vmcs(vcpu, 0x2806, 0);
         /* Limits our kext sets to protect its host. Apple's may differ. */
         int fd2 = open("/dev/hvf", O_RDWR);
         CHECK(fd2 < 0, "second open of /dev/hvf is refused");
@@ -100,45 +112,52 @@ static void run_once(int dump) {
     /* 0x6c16 == HOST_RIP. The write must be accepted and ignored. */
     CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x6c16, 0x4141414141414141ull)),
           "host-field write accepted");
-    CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x6c16, &v)) && v != 0x4141414141414141ull,
+    if (!mock) CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x6c16, &v)) && v != 0x4141414141414141ull,
           "host-field write ignored");
     /* 0x201b is the upper half of EPT_POINTER (0x201a): also the kext's. */
     CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x201b, 0x41414141ull))
           && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x201a, &v)) && (v >> 32) != 0x41414141ull,
           "EPT_POINTER high-half write ignored");
     /* RSP is a VMCS field, so the register call must see the VMWRITE above. */
-    CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RSP, &v)) && v == 0xdead0000ull,
+    if (!mock) CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RSP, &v)) && v == 0xdead0000ull,
           "RSP register reads the VMCS field");
-    CHECK(!OK(hv_vcpu_read_register(vcpu, HV_X86_CR1, &v)),
+    if (!mock) CHECK(!OK(hv_vcpu_read_register(vcpu, HV_X86_CR1, &v)),
           "unimplemented register is refused");
 
     /* capability read returns something */
     CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &v)), "read PINBASED cap");
-    /* The mock reports 0x4d4f434b ("MOCK") as allowed-1; hardware never does. */
-    CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &v))
+    if (!mock) CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &v))
           && (v >> 32) != 0 && (v >> 32) != 0x4d4f434b,
           "PINBASED cap comes from hardware");
     uint64_t cap2 = 0;
-    CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PROCBASED2, &cap2))
+    if (!mock) CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PROCBASED2, &cap2))
           && ((cap2 >> 32) & (1u << 1)) && ((cap2 >> 32) & (1u << 7)),
           "EPT and unrestricted guest are available");
 
     void *guest_page = NULL;
     CHECK(posix_memalign(&guest_page, 0x1000, 0x1000) == 0, "alloc guest page");
-    CHECK(!OK(hv_vm_map((char *)guest_page + 8, 0x1000, 0x1000,
+    if (!mock) CHECK(!OK(hv_vm_map((char *)guest_page + 8, 0x1000, 0x1000,
                         HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
           "hv_vm_map refuses an unaligned address");
-    CHECK(!OK(hv_vm_map(guest_page, 0x1000, 0x1000, HV_MEMORY_WRITE)),
+    if (!mock) CHECK(!OK(hv_vm_map(guest_page, 0x1000, 0x1000, HV_MEMORY_WRITE)),
           "hv_vm_map refuses write without read");
     CHECK(OK(hv_vm_map(guest_page, 0x1000, 0x1000,
                        HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
           "hv_vm_map guest page at GPA 0x1000");
+    if (!oracle && !mock)
+        CHECK(!OK(hv_vm_map(guest_page, 0x1000, 0x1000,
+                            HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
+              "mapping over a mapped GPA is refused");
+
+    if (mock) goto teardown;    /* the mock cannot run a guest */
 
     unsigned char *g = (unsigned char *)guest_page;
     g[0] = 0x0f; g[1] = 0xa2;   /* cpuid */
     g[2] = 0xf4;                /* hlt   */
     g[3] = 0x43;                /* inc %bx */
     g[4] = 0xf4;                /* hlt   */
+    g[5] = 0x0f; g[6] = 0x22; g[7] = 0xd0;   /* mov %eax, %cr2 */
+    g[8] = 0xf4;                /* hlt   */
 
     #define CAP2CTRL(cap, want) ((uint32_t)(((want) | ((cap) & 0xffffffffu)) & ((cap) >> 32)))
     #define W(field, val) CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, (field), (val))), "vmwrite " #field)
@@ -233,6 +252,20 @@ static void run_once(int dump) {
     CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RBX, &rbx)) && rbx == 0x1122334455667789ull,
           "guest INC reached RBX");
 
+    /* CR2 is not in the VMCS: the hypervisor has to carry it by hand, and
+       give the host its own back. */
+    CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RAX, 0xcafe1000ull)), "set RAX for CR2");
+    CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RIP, 0x1005)), "advance RIP past second HLT");
+    RUN_TO_GUEST_EXIT();
+    CHECK((reason & 0x8000ffff) == 12, "fourth exit is HLT(12)");
+    CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_CR2, &v)) && v == 0xcafe1000ull,
+          "guest CR2 holds what the guest wrote");
+    if (!oracle)
+        CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x6c16, &v)) && v == 0
+              && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x6c02, &v)) && v == 0
+              && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x201a, &v)) && v == 0,
+              "host addresses are not readable through the VMCS");
+
     if (!oracle && !quiet) {
         /* Too big for the kext's fixed EPT table pool: the map must fail, and
            must leave nothing mapped. If it left entries behind, the guest
@@ -251,6 +284,7 @@ static void run_once(int dump) {
         munmap(big, big_size);
     }
 
+teardown:
     CHECK(OK(hv_vcpu_destroy(vcpu)), "hv_vcpu_destroy");
     CHECK(OK(hv_vm_destroy()), "hv_vm_destroy");
     free(guest_page);
