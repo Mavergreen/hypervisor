@@ -14,20 +14,26 @@ EXEC = $(BUNDLE)/Contents/MacOS/hvf
 
 ifeq ($(HVF_VMX_IMPL),real)
 VMX_SRC = src/hvf_vmx.c src/hvf_ept.c
+VMX_OBJ = hvf_mem.o
 else
 VMX_SRC = src/hvf_vmx_mock.c
+VMX_OBJ =
 endif
 
-# Phase 2 adds src/hvf_mem.cpp; compile it separately with c++ and the same
-# kernel flags plus -fno-rtti -fno-exceptions, then link the object here.
 SRC = src/hvf_info.c src/hvf_main.c $(VMX_SRC)
+CXXKFLAGS = $(filter-out -std=gnu99,$(KFLAGS)) -fno-rtti -fno-exceptions -fapple-kext
 
-$(EXEC): $(SRC) src/hvf_vmx.h
+# Rebuilt every time: mock and real share one output path.
+.PHONY: $(EXEC)
+$(EXEC): $(SRC) $(VMX_OBJ)
 	mkdir -p $(BUNDLE)/Contents/MacOS
 	cp Info.plist $(BUNDLE)/Contents/Info.plist
 	$(CC) $(KFLAGS) -Xlinker -kext -nostdlib \
 		-lkmod -lkmodc++ -lcc_kext \
-		-o $(EXEC) $(SRC)
+		-o $(EXEC) $(SRC) $(VMX_OBJ)
+
+hvf_mem.o: src/hvf_mem.cpp src/hvf_mem.h
+	c++ $(CXXKFLAGS) -c -o $@ src/hvf_mem.cpp
 
 clean:
-	rm -rf $(BUNDLE)
+	rm -rf $(BUNDLE) *.o

@@ -23,10 +23,24 @@ int main(void) {
     CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RAX, &v)) && v == 0xdeadbeefcafef00dull,
           "read RAX matches");
 
-    /* VMCS round-trip (field 0x681e == GUEST_RIP encoding) */
-    CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x681e, 0x1000)), "write VMCS GUEST_RIP");
-    CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x681e, &v)) && v == 0x1000,
-          "read VMCS GUEST_RIP matches");
+    /* VMCS round-trip (field 0x681c == GUEST_RSP encoding) */
+    CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x681c, 0xdead0000ull)), "VMWRITE GUEST_RSP");
+    CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x681c, &v)) && v == 0xdead0000ull,
+          "VMREAD GUEST_RSP matches");
+    /* 0x6c16 == HOST_RIP. The write must be accepted and ignored. */
+    CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x6c16, 0x4141414141414141ull)),
+          "host-field write accepted");
+    CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x6c16, &v)) && v != 0x4141414141414141ull,
+          "host-field write ignored");
+    /* 0x201b is the upper half of EPT_POINTER (0x201a): also the kext's. */
+    CHECK(OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x201b, 0x41414141ull))
+          && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x201a, &v)) && (v >> 32) != 0x41414141ull,
+          "EPT_POINTER high-half write ignored");
+    /* RSP is a VMCS field, so the register call must see the VMWRITE above. */
+    CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RSP, &v)) && v == 0xdead0000ull,
+          "RSP register reads the VMCS field");
+    CHECK(!OK(hv_vcpu_read_register(vcpu, HV_X86_CR1, &v)),
+          "unimplemented register is refused");
 
     /* capability read returns something */
     CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &v)), "read PINBASED cap");

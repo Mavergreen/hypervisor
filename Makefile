@@ -14,9 +14,14 @@ kext:
 probe: shim
 	$(MAKE) -C probe
 
+# kextutil wants a root-owned bundle. Load a copy, so the build tree stays ours.
+LOADDIR = /tmp/hvf-load
 load: kext
-	sudo chown -R root:wheel kext/hvf.kext
-	sudo kextutil -v kext/hvf.kext
+	sudo rm -rf $(LOADDIR)
+	sudo mkdir -p $(LOADDIR)
+	sudo cp -R kext/hvf.kext $(LOADDIR)/
+	sudo chown -R root:wheel $(LOADDIR)
+	sudo kextutil -v $(LOADDIR)/hvf.kext
 
 unload:
 	-sudo kextunload -b com.schmonz.hvf
