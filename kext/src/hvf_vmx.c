@@ -8,6 +8,7 @@
 #include "hvf_mem.h"
 
 #define HVF_MAX_VCPU 4
+#define HVF_MAX_PINS 16
 /* Indices into Apple's hv_x86_reg_t (shim hv.h). RIP, RFLAGS and RSP live in
    the VMCS; RAX..R15 live in the shadow array, which is indexed the same way. */
 #define REG_RIP    0
@@ -27,6 +28,7 @@
 #define MSR_VMX_EXIT           0x483
 #define MSR_VMX_ENTRY          0x484
 #define MSR_VMX_PROCBASED2     0x48b
+#define MSR_VMX_EPT_VPID_CAP   0x48c
 #define MSR_VMX_TRUE_PINBASED  0x48d
 #define MSR_VMX_TRUE_PROCBASED 0x48e
 #define MSR_VMX_TRUE_EXIT      0x48f
@@ -43,6 +45,9 @@ struct hvf_vcpu {
 
 struct hvf_vm {
     struct hvf_vcpu vcpu[HVF_MAX_VCPU];
+    struct hvf_ept  ept;
+    struct hvf_pin  pin[HVF_MAX_PINS];   /* guest memory, wired while mapped */
+    int             npins;
 };
 
 static inline uint64_t hvf_rdmsr(uint32_t msr) {
@@ -127,26 +132,58 @@ static int field_is_kext_owned(uint32_t field) {
     return 0;
 }
 
+int hvf_vmx_cap_read(uint32_t field, uint64_t *val);
+
 int hvf_vmx_global_init(void) {
     return host_vmxon(FALSE) == VMX_OK ? 0 : 1;
 }
 void hvf_vmx_global_fini(void) { host_vmxoff(); }
 
 int hvf_vmx_vm_create(struct hvf_vm **vm) {
-    struct hvf_vm *p = (struct hvf_vm *)_MALLOC(sizeof(*p), M_TEMP, M_WAITOK | M_ZERO);
+    struct hvf_vm *p;
+    uint64_t cap, cap2 = 0;
+    /* Need EPT with a 4-level walk (bit 6) and write-back structures (bit 14). */
+    if (hvf_vmx_cap_read(2, &cap2) || !((cap2 >> 32) & (1u << 1))) return 1;
+    cap = hvf_rdmsr(MSR_VMX_EPT_VPID_CAP);
+    if (!(cap & (1ull << 6)) || !(cap & (1ull << 14))) return 1;
+    p = (struct hvf_vm *)_MALLOC(sizeof(*p), M_TEMP, M_WAITOK | M_ZERO);
     if (!p) return 1;
+    if (hvf_ept_init(&p->ept)) { _FREE(p, M_TEMP); return 1; }
     *vm = p;
     return 0;
 }
 void hvf_vmx_vm_destroy(struct hvf_vm *vm) {
     if (!vm) return;
     for (uint32_t i = 0; i < HVF_MAX_VCPU; i++) hvf_vmx_vcpu_destroy(vm, i);
+    hvf_ept_destroy(&vm->ept);
+    for (int i = 0; i < vm->npins; i++) hvf_user_unpin(&vm->pin[i]);
     _FREE(vm, M_TEMP);
 }
 
 int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
                    uint64_t size, uint32_t flags, task_t task) {
-    (void)vm; (void)uva; (void)gpa; (void)size; (void)flags; (void)task;
+    struct hvf_pin *pin;
+    uint32_t perms = 0;
+    if (!vm || !size || ((uva | gpa | size) & 0xfff)) return 1;
+    if (gpa + size < gpa) return 1;
+    /* Apple's flag bits happen to be EPT's: read 1, write 2, execute 4. */
+    if (flags & 1) perms |= HVF_EPT_R;
+    if (flags & 2) perms |= HVF_EPT_W;
+    if (flags & 4) perms |= HVF_EPT_X;
+    if ((flags & ~7u) || !(perms & HVF_EPT_R)) return 1;
+    if (vm->npins >= HVF_MAX_PINS) return 1;
+    pin = &vm->pin[vm->npins];
+    if (hvf_user_pin(pin, task, uva, size)) return 1;
+    for (uint64_t off = 0; off < size; off += 0x1000) {
+        uint64_t hpa = hvf_user_pin_phys(pin, off);
+        if (!hpa || hvf_ept_map_page(&vm->ept, gpa + off, hpa, perms)) {
+            /* Entries already installed stay, pointing at pages about to be
+               unwired. Nothing can run yet; Task 8 flushes before entry. */
+            hvf_user_unpin(pin);
+            return 1;
+        }
+    }
+    vm->npins++;
     return 0;
 }
 

@@ -1,3 +1,4 @@
+#define _DARWIN_C_SOURCE
 #include <Hypervisor/hv.h>
 #include <Hypervisor/hv_vmx.h>
 #include <stdio.h>
@@ -52,6 +53,18 @@ int main(void) {
     CHECK(OK(hv_vmx_read_capability(HV_VMX_CAP_PROCBASED2, &cap2))
           && ((cap2 >> 32) & (1u << 1)) && ((cap2 >> 32) & (1u << 7)),
           "EPT and unrestricted guest are available");
+
+    void *guest_page = NULL;
+    CHECK(posix_memalign(&guest_page, 0x1000, 0x1000) == 0, "alloc guest page");
+    for (int i = 0; i < 0x1000; i++) ((unsigned char *)guest_page)[i] = 0xf4; /* HLT filler */
+    CHECK(!OK(hv_vm_map((char *)guest_page + 8, 0x1000, 0x1000,
+                        HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
+          "hv_vm_map refuses an unaligned address");
+    CHECK(!OK(hv_vm_map(guest_page, 0x1000, 0x1000, HV_MEMORY_WRITE)),
+          "hv_vm_map refuses write without read");
+    CHECK(OK(hv_vm_map(guest_page, 0x1000, 0x1000,
+                       HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
+          "hv_vm_map guest page at GPA 0x1000");
 
     CHECK(OK(hv_vcpu_destroy(vcpu)), "hv_vcpu_destroy");
     CHECK(OK(hv_vm_destroy()), "hv_vm_destroy");

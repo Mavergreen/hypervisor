@@ -1,5 +1,6 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOMemoryDescriptor.h>
 #include "hvf_mem.h"
 
 int hvf_page_alloc(struct hvf_page *pg) {
@@ -25,4 +26,30 @@ void hvf_page_free(struct hvf_page *pg) {
     md->complete();
     md->release();
     pg->md = 0; pg->va = 0; pg->pa = 0;
+}
+
+int hvf_user_pin(struct hvf_pin *pin, void *task, uint64_t uva, uint64_t size) {
+    IOMemoryDescriptor *md = IOMemoryDescriptor::withAddressRange(
+        uva, size, kIODirectionOutIn, (task_t)task);
+    if (!md) return 1;
+    if (md->prepare() != kIOReturnSuccess) { md->release(); return 1; }
+    pin->md = md;
+    return 0;
+}
+
+uint64_t hvf_user_pin_phys(struct hvf_pin *pin, uint64_t off) {
+    IOMemoryDescriptor *md = (IOMemoryDescriptor *)pin->md;
+    IOByteCount len = 0;
+    addr64_t pa;
+    if (!md) return 0;
+    pa = md->getPhysicalSegment(off, &len, kIOMemoryMapperNone);
+    return len ? pa : 0;
+}
+
+void hvf_user_unpin(struct hvf_pin *pin) {
+    IOMemoryDescriptor *md = (IOMemoryDescriptor *)pin->md;
+    if (!md) return;
+    md->complete();
+    md->release();
+    pin->md = 0;
 }
