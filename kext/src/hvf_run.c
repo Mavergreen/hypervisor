@@ -12,6 +12,11 @@ static inline void wr_cr2(uint64_t v) { __asm__ __volatile__("mov %0, %%cr2" : :
     uint64_t v; __asm__ __volatile__("mov %%dr" #n ", %0" : "=r"(v)); return v; } \
 static inline void wr_dr##n(uint64_t v) { __asm__ __volatile__("mov %0, %%dr" #n : : "r"(v)); }
 RW_DR(0) RW_DR(1) RW_DR(2) RW_DR(3) RW_DR(6) RW_DR(7)
+static inline uint64_t rd_xcr0(void) {
+    uint32_t lo, hi;
+    __asm__ __volatile__("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+    return ((uint64_t)hi << 32) | lo;
+}
 #define RD_SEG(s) static inline uint16_t rd_##s(void) { \
     uint16_t v; __asm__ __volatile__("movw %%" #s ", %0" : "=r"(v)); return v; }
 RD_SEG(cs) RD_SEG(ss) RD_SEG(ds) RD_SEG(es) RD_SEG(fs) RD_SEG(gs)
@@ -148,13 +153,13 @@ static int host_state_write(void) {
 static const char *const host_item_name[] = {
     "GDTR base", "GDTR limit", "IDTR base", "IDTR limit", "LDTR", "TR",
     "CS", "SS", "DS", "ES", "FS", "GS", "CR0", "CR2", "CR3", "CR4",
-    "DR0", "DR1", "DR2", "DR3", "DR6", "DR7",
+    "DR0", "DR1", "DR2", "DR3", "DR6", "DR7", "XCR0",
     "EFER", "FS base", "GS base", "KERNEL_GS base",
     "SYSENTER_CS", "SYSENTER_ESP", "SYSENTER_EIP", "STAR", "LSTAR", "CSTAR",
     "FMASK", "TSC_AUX", "DEBUGCTL",
 };
 /* The items from "EFER" on are MSRs, in this order. */
-#define HVF_HOST_FIRST_MSR 22
+#define HVF_HOST_FIRST_MSR 23
 static const uint32_t host_item_msr[] = {
     MSR_EFER, MSR_FS_BASE, MSR_GS_BASE, MSR_KERNEL_GS_BASE,
     MSR_SYSENTER_CS, MSR_SYSENTER_ESP, MSR_SYSENTER_EIP, MSR_STAR, MSR_LSTAR, MSR_CSTAR,
@@ -177,6 +182,7 @@ static void host_snap_take(struct host_snap *h) {
     *p++ = rd_cr0(); *p++ = rd_cr2(); *p++ = rd_cr3(); *p++ = rd_cr4();
     *p++ = rd_dr0(); *p++ = rd_dr1(); *p++ = rd_dr2(); *p++ = rd_dr3();
     *p++ = rd_dr6(); *p++ = rd_dr7();
+    *p++ = rd_xcr0();
     *p++ = hvf_rdmsr(MSR_EFER);
     *p++ = hvf_rdmsr(MSR_FS_BASE); *p++ = hvf_rdmsr(MSR_GS_BASE);
     *p++ = hvf_rdmsr(MSR_KERNEL_GS_BASE);
@@ -252,7 +258,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     uint64_t host_dr[4], host_dr6, t0;
     struct host_snap before, after;
     uint32_t tr_limit;
-    int bad = 0, fail, differ = -1;
+    int bad = 0, fail, differ = -1, fpu_differs;
 
     if (!v) return 1;
     if (hvf_host_damaged) return 1;
@@ -340,6 +346,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     wr_dr0(v->dr[0]); wr_dr1(v->dr[1]); wr_dr2(v->dr[2]); wr_dr3(v->dr[3]);
     wr_dr6(v->dr6);
     hvf_msr_guest_load(v);
+    hvf_fpu_guest_load(v);
     t0 = mach_absolute_time();
 
     fail = hvf_vmx_enter(v->gpr);
@@ -355,6 +362,8 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     wr_dr0(host_dr[0]); wr_dr1(host_dr[1]); wr_dr2(host_dr[2]); wr_dr3(host_dr[3]);
     wr_dr6(host_dr6);
     hvf_msr_host_restore(v, !fail);
+    fpu_differs = hvf_fpu_host_restore(v);
+    if (fpu_differs) hvf_host_damaged = 1;
     if (fail) wr_dr7(dr7);
 
     if (!fail) {
@@ -410,6 +419,10 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
 
     if (fail) {
         printf("hvf: VMLAUNCH failed, VM-instruction error %llu\n", err);
+        return 1;
+    }
+    if (fpu_differs) {
+        printf("hvf: host extended state (FPU, SSE, AVX) was not the same after VM entry; no more entries\n");
         return 1;
     }
     if (differ >= 0) {

@@ -151,6 +151,23 @@ static int hvf_ioctl_vcpu(u_long cmd, caddr_t data) {
         struct hvf_msr_args *a = (struct hvf_msr_args *)data;
         return hvf_vmx_msr_native(g_vm, a->vcpu, a->msr, a->value != 0) ? EINVAL : 0;
     }
+    case HVF_IOC_FPSTATE_READ: case HVF_IOC_FPSTATE_WRITE: {
+        struct hvf_fpstate_args *a = (struct hvf_fpstate_args *)data;
+        void *buf;
+        int r;
+        if (a->size < 512 || a->size > 4096) return EINVAL;
+        buf = _MALLOC(4096, M_TEMP, M_WAITOK | M_ZERO);
+        if (!buf) return ENOMEM;
+        if (cmd == HVF_IOC_FPSTATE_WRITE) {
+            r = copyin((user_addr_t)a->uaddr, buf, a->size);
+            if (!r) r = hvf_vmx_fpstate_write(g_vm, a->vcpu, buf, a->size) ? EINVAL : 0;
+        } else {
+            r = hvf_vmx_fpstate_read(g_vm, a->vcpu, buf, a->size) ? EINVAL : 0;
+            if (!r) r = copyout(buf, (user_addr_t)a->uaddr, a->size);
+        }
+        _FREE(buf, M_TEMP);
+        return r;
+    }
     case HVF_IOC_INVALIDATE_TLB:
         return hvf_vmx_invalidate_tlb(g_vm, ((struct hvf_vcpu_args *)data)->vcpu) ? EINVAL : 0;
     case HVF_IOC_EXEC_TIME: {
@@ -187,6 +204,7 @@ static int hvf_ioctl(dev_t dev, u_long cmd, caddr_t data, int fflag, proc_t p) {
     case HVF_IOC_VMCS_READ: case HVF_IOC_VMCS_WRITE:
     case HVF_IOC_VCPU_RUN: case HVF_IOC_INVALIDATE_TLB: case HVF_IOC_EXEC_TIME:
     case HVF_IOC_MSR_READ: case HVF_IOC_MSR_WRITE: case HVF_IOC_MSR_NATIVE:
+    case HVF_IOC_FPSTATE_READ: case HVF_IOC_FPSTATE_WRITE:
         vcpu = *(uint32_t *)data;       /* every one of these starts with the vcpu */
         if (vcpu >= HVF_MAX_VCPU) return EINVAL;
         lck_mtx_lock(g_vcpu_lock[vcpu]);

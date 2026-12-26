@@ -34,6 +34,10 @@ int  hvf_vmx_raw_caps(struct hvf_rawcaps *out);
 int  hvf_vmx_msr_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t *val);
 int  hvf_vmx_msr_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t val);
 int  hvf_vmx_msr_native(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, int enable);
+/* The guest's extended state as a standard-format XSAVE area, 512 to 4096
+   bytes. A write that XRSTOR would fault on is refused. */
+int  hvf_vmx_fpstate_read(struct hvf_vm *vm, uint32_t vcpu, void *buf, uint32_t size);
+int  hvf_vmx_fpstate_write(struct hvf_vm *vm, uint32_t vcpu, const void *buf, uint32_t size);
 /* Translations are flushed before every entry as it is, so this only checks
    the vcpu. */
 int  hvf_vmx_invalidate_tlb(struct hvf_vm *vm, uint32_t vcpu);

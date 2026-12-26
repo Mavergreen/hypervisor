@@ -177,10 +177,21 @@ hv_return_t hv_vcpu_enable_native_msr(hv_vcpuid_t vcpu, uint32_t msr, bool enabl
     return do_ioctl(HVF_IOC_MSR_NATIVE, &a);
 }
 
+static hv_return_t fpstate(unsigned long req, hv_vcpuid_t vcpu, void *buffer, size_t size) {
+    struct hvf_fpstate_args a; memset(&a, 0, sizeof a);
+    if (size > 0xffffffffu) return HV_BAD_ARGUMENT;
+    a.vcpu = vcpu; a.size = (uint32_t)size; a.uaddr = (uint64_t)(uintptr_t)buffer;
+    return do_ioctl(req, &a);
+}
+hv_return_t hv_vcpu_read_fpstate(hv_vcpuid_t vcpu, void *buffer, size_t size) {
+    return fpstate(HVF_IOC_FPSTATE_READ, vcpu, buffer, size);
+}
+hv_return_t hv_vcpu_write_fpstate(hv_vcpuid_t vcpu, void *buffer, size_t size) {
+    return fpstate(HVF_IOC_FPSTATE_WRITE, vcpu, buffer, size);
+}
+
 /* Not implemented in this slice. Present so HVF clients link. */
 #define UNSUP(decl) hv_return_t decl { return HV_UNSUPPORTED; }
 #define U __attribute__((unused))
 UNSUP(hv_vm_sync_tsc(U uint64_t tsc))
-UNSUP(hv_vcpu_read_fpstate(U hv_vcpuid_t vcpu, U void *buffer, U size_t size))
-UNSUP(hv_vcpu_write_fpstate(U hv_vcpuid_t vcpu, U void *buffer, U size_t size))
 UNSUP(hv_vmx_vcpu_set_apic_address(U hv_vcpuid_t vcpu, U hv_gpaddr_t gpa))

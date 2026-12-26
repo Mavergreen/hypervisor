@@ -58,6 +58,7 @@ void t_kick(void);
 void t_mem(void);
 void t_regs(void);
 void t_long(void);
+void t_fpu(void);
 int  spin_forever(void);
 
 #endif

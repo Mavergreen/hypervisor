@@ -131,6 +131,10 @@ int hvf_vmx_vm_create(struct hvf_vm **vm) {
     if (!(cap & (1ull << 6)) || !(cap & (1ull << 14))) return 1;
     /* INVEPT (bit 20) with at least one of its two types (bits 25, 26). */
     if (!(cap & (1ull << 20)) || !(cap & (3ull << 25))) return 1;
+    if (!hvf_fpu_usable()) {
+        printf("hvf: this host does not have XSAVE turned on; no VM\n");
+        return 1;
+    }
     p = (struct hvf_vm *)_MALLOC(sizeof(*p), M_TEMP, M_WAITOK | M_ZERO);
     if (!p) return 1;
     p->ept_lock = lck_rw_alloc_init(hvf_grp, LCK_ATTR_NULL);
@@ -233,6 +237,7 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         (void)vmx_vmwrite(VMCS_GUEST_EFER, 0);
         hvf_vmcs_leave(v);
         if (hvf_msr_init(v)) { hvf_page_free(&v->vmcs); return 1; }
+        if (hvf_fpu_init(v)) { hvf_msr_fini(v); hvf_page_free(&v->vmcs); return 1; }
         v->used = 1;
         *vcpuid = i;
         return 0;
@@ -245,6 +250,7 @@ void hvf_vmx_vcpu_destroy(struct hvf_vm *vm, uint32_t vcpu) {
     /* Every path leaves the VMCS clear, so the page is free to go. */
     hvf_page_free(&v->vmcs);
     hvf_msr_fini(v);
+    hvf_fpu_fini(v);
     v->used = 0;
 }
 
@@ -312,6 +318,7 @@ static uint64_t *reg_slot(struct hvf_vcpu *v, uint32_t reg) {
     case REG_CR2: return &v->cr2;
     case REG_DR6: return &v->dr6;
     case REG_TPR: return &v->tpr;
+    case REG_XCR0: return &v->xcr0;
     default:      return NULL;
     }
 }
@@ -342,6 +349,8 @@ int hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t v
         if (val >> 32) return 1;
         val = (val & DR6_WRITABLE) | DR6_FIXED1;
     }
+    /* Loaded with XSETBV before entry, in the same window. */
+    if (reg == REG_XCR0 && !hvf_fpu_xcr0_ok(val)) return 1;
     *slot = val;
     return 0;
 }

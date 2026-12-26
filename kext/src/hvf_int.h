@@ -35,6 +35,7 @@
 #define REG_DR6    47
 #define REG_DR7    48
 #define REG_TPR    49
+#define REG_XCR0   50
 /* What MOV to DR6 keeps: B0 to B3, BD, BS, BT. Bits 4 to 11 and 16 to 31
    read as 1 (bit 16 is RTM's, on CPUs that have it; none of ours does). */
 #define DR6_WRITABLE 0xe00full
@@ -102,6 +103,11 @@ struct hvf_vcpu {
     uint64_t        msr_guest[HVF_NSWMSR], msr_host[HVF_NSWMSR];
     uint32_t        msr_native;
     struct hvf_page msr_bitmap;
+    /* hvf_fpu.c: the guest's extended state and XCR0; the host's state
+       while the guest's is loaded; a second save of the host's for the
+       self-check; and what the host's XCR0 and CR0.TS were. */
+    struct hvf_page fpu_guest, fpu_host, fpu_check;
+    uint64_t        xcr0, fpu_host_xcr0, fpu_host_ts;
     /* Debug registers the guest owns between entries. DR7 is in the VMCS. */
     uint64_t        dr[4], dr6;
     uint64_t        dr45[2];        /* DR4, DR5: kept for the client, never loaded */
@@ -195,6 +201,16 @@ void hvf_msr_fini(struct hvf_vcpu *v);
 /* Both inside the interrupts-off window around an entry. */
 void hvf_msr_guest_load(struct hvf_vcpu *v);
 void hvf_msr_host_restore(struct hvf_vcpu *v, int entered);
+
+/* hvf_fpu.c */
+int  hvf_fpu_usable(void);
+int  hvf_fpu_init(struct hvf_vcpu *v);
+void hvf_fpu_fini(struct hvf_vcpu *v);
+int  hvf_fpu_xcr0_ok(uint64_t xcr0);
+/* Both inside the interrupts-off window around an entry. The restore
+   returns non-zero if the host's state did not come back as it was. */
+void hvf_fpu_guest_load(struct hvf_vcpu *v);
+int  hvf_fpu_host_restore(struct hvf_vcpu *v);
 
 /* hvf_ctl.c */
 int  hvf_field_is_kext_owned(uint32_t field);

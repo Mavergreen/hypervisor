@@ -10,6 +10,7 @@ struct hvf_vcpu_args  { uint32_t vcpu; uint32_t _pad; };
 struct hvf_reg_args   { uint32_t vcpu; uint32_t reg;   uint64_t value; };
 struct hvf_vmcs_args  { uint32_t vcpu; uint32_t field; uint64_t value; };
 struct hvf_msr_args   { uint32_t vcpu; uint32_t msr;   uint64_t value; };
+struct hvf_fpstate_args { uint32_t vcpu; uint32_t size; uint64_t uaddr; };
 struct hvf_cap_args   { uint32_t field; uint32_t _pad; uint64_t value; };
 /* reenter (in): after an exit for a host interrupt, go back into the guest
    up to this many times without returning. 0 returns every exit.
@@ -45,6 +46,8 @@ struct hvf_rawcaps { uint64_t msr[18]; uint32_t cpuid1_ecx, cpuid7_ebx; uint64_t
 #define HVF_IOC_MSR_READ     _IOWR('h', 15, struct hvf_msr_args)
 #define HVF_IOC_MSR_WRITE    _IOW('h', 16, struct hvf_msr_args)
 #define HVF_IOC_MSR_NATIVE   _IOW('h', 17, struct hvf_msr_args)   /* value: enable */
+#define HVF_IOC_FPSTATE_READ  _IOW('h', 18, struct hvf_fpstate_args)  /* kext writes to uaddr */
+#define HVF_IOC_FPSTATE_WRITE _IOW('h', 19, struct hvf_fpstate_args)
 #define HVF_IOC_INVALIDATE_TLB _IOW('h', 20, struct hvf_vcpu_args)
 #define HVF_IOC_EXEC_TIME    _IOWR('h', 21, struct hvf_reg_args)   /* value: nanoseconds */
 #define HVF_IOC_RAW_CAPS     _IOR('h', 22, struct hvf_rawcaps)
