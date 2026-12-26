@@ -314,7 +314,8 @@ comes. Later items are queued in `.superpowers/QUEUE.md`.
 
 1. **Slice 2:** QEMU boots Linux to a serial shell, one vCPU, in the dev guest
    (spec and plan dated 2026-12-26).
-2. **Useful guest:** disk and network. Networking is QEMU's user-mode stack at
+2. **Useful guest** (slice 3; spec and plan dated 2026-12-26): disk and
+   network. Results under "Open items". Networking is QEMU's user-mode stack at
    first; see "Networking" below.
 3. **Metal check 1** on the MacPro6,1, with the Apple-HVF oracle run in the
    same sitting.
@@ -575,6 +576,77 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     the host's caches off: with the client's CR0 mask at 0, `host CR0 was
     0x80010033 before VM entry and 0xc0010033 after`. The kext now owns both
     bits. QEMU's own mask covers them (`target/i386/hvf/vmx.h`).
+- **Slice 3, a useful guest. MEASURED in the dev guest, 2026-12-26.** Alpine
+  3.25.1 (512 MB, one vCPU, virtio disk and network, user-mode networking,
+  `ssh` through a forwarded port) boots from its own disk under unpatched QEMU
+  11.1.4 `-accel hvf` and gives the same results as under `-accel tcg`.
+  - Commands: `tools/alpine-image.sh` builds the image from `alpine/pins`
+    (SHA-256 of the ISO, the Lua source, the generated data);
+    `tools/alpine.sh push`; `tests/alpine-work.sh hvf` compares each workload
+    with `alpine/reference`, which was recorded under tcg. Five full passes in
+    a row: `WORK PASS`. The image is pinned by `alpine/image` (`root.qcow2`
+    SHA-256 f805ed7b340902a25dc26d0899e6d977703d5a6226d8d2e79961fc6553eb85e1)
+    and `alpine/packages`; the runner refuses any other. Over the five passes 1,612,768 VM entries.
+  - Seconds per workload, one pass each. tcg ran on the Mac Pro itself, hvf
+    nested in the dev guest, so the ratio is not the accelerator's alone:
+
+    | workload | tcg | hvf |
+    |---|---|---|
+    | login prompt | 120 | 23 |
+    | disk-read (384 MiB) | 35 | 10 |
+    | disk-write (128 MiB, read back) | 118 | 8 |
+    | disk-reread (after a reboot) | 34 | 4 |
+    | net-in (8 MiB) | 11 | 2 |
+    | net-out (128 MiB) | 20 | 10 |
+    | net-real (`apk add`) | 5 | 2 |
+    | compile (Lua 5.4.9) | 622 | 43 |
+
+    The compile took 43 to 73 s under hvf over six passes.
+  - `tests/alpine-install.sh hvf`: Alpine's own unattended installer finished
+    in 459 s (tcg 366 s) and installed the same 59 packages.
+  - **The guest's clock** needs `tsc_early_khz=3500055`: Linux cannot measure
+    the TSC here (above). With it the clocksource is `tsc` and drift against
+    the dev guest over 6 minutes was 0.008 s. The number is the dev guest's
+    `machdep.tsc.frequency`; the Mac Pro's own is 3500000000.
+  - **`no_timer_check` is in the image.** Without it about 1 boot in 8 failed
+    (`IO-APIC + timer doesn't work!`, or no ATA interrupts). `info lapic`
+    showed the timer's vector 48 pending and nothing stuck in service, so no
+    interrupt was lost. The check wants 4 ticks in 10 ms, and ticks come late
+    on a busy host: 4 of 7 boots failed beside two busy processes, 0 of 7 with
+    the argument. The dev guest's login screen saver had been taking 60 to 75%
+    of a CPU; it is off now.
+  - **Counters**: `sysctl kern.hvf` has entries, exits by reason, kicks, host
+    checks, and how long interrupts were off around an entry (total, worst,
+    and a histogram: under 0.1 ms, 0.1 to 1, 1 to 10, longer). Over the five
+    passes 597 windows were longer than 1 ms (0.37 in 1000), 20 of them
+    10 ms or more, the worst 20.9 ms. Another 20-minute run had 0.17 in 1000.
+    The kext does the same bounded work every time, so Fusion taking the CPU
+    away is the guess (UNVERIFIED; only metal can tell).
+  - **No kernel memory is allocated while a guest runs**: `dtrace` over 100 s
+    of compile, network and disk load saw 7,162,080 device ioctls from QEMU,
+    147,167 vcpu runs, and no `kalloc` or `zalloc` inside them.
+  - QEMU killed with `SIGKILL` while the guest wrote to its disk
+    (`tests/alpine-kill.sh`): wired pages 77856 before, 214124 running, 77867
+    after; the kext unloaded and loaded again; the next full pass matched.
+    Five more kills ended between 77732 and 77786 pages.
+  - `tests/fpu-soak.sh 10000` with one `yes` per guest CPU: `ALL PASS (10000
+    iterations, memory test on every tenth)` in 63 min; beside it 9649
+    floating-point computations, 0 wrong; 65909 pages wired afterwards.
+  - One reading of wired pages can miss by itself (110 pages over a probe run,
+    259 over a kill; ten probe runs and five kills afterwards showed no
+    growth). `tools/wired.sh` measures again after a miss under 1000 pages,
+    and fails on a third miss or a larger one.
+  - `tests/endurance.sh start MINUTES` runs compile, network and disk loads
+    and samples clocks, zones, counters and `ssh` answers; `report` judges
+    them. **The four-hour run is OPEN.** 20 minutes: 79
+    results right, 9 compiles, no two `ssh` probes failed. The condition that
+    no kernel zone grows in every sample fails on some short runs
+    (`kalloc.128` 8926 to 9023 elements in 6 minutes). Idle without QEMU the
+    zones stay flat; under load the `dtrace` count above puts the growth
+    outside our kext, and Sandbox's `smalloc` was one source of it.
+  - Not shown: 10.9's stock `ssh` (6.2p2) logging in, since it offers only
+    keys a current `sshd` refuses (the tests use the Mac Pro's 10.5p1); the
+    installer without a package repository.
 - **OPEN: what only metal check 1 can answer.** All UNVERIFIED; everything
   above ran on Fusion's emulated VT-x, which may accept what a CPU rejects.
   - Every host-state restore on a real CPU: DR0-DR3, DR6, DR7, STAR, LSTAR,
@@ -588,6 +660,14 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     interrupt may be further away.
   - The size of the host's XSAVE area against the 4096 bytes the kext allows.
   - Running beside `vmx86` while Fusion has a VM up.
+  - How long interrupts stay off around an entry (`kern.hvf.irqoff_*`). The
+    figures above include whatever Fusion did to the dev guest's CPU.
+  - Whether a guest can measure its TSC, and if not, what `tsc_early_khz`
+    must be: `machdep.tsc.frequency` is 3500000000 there, not the image's
+    3500055000.
+  - Whether `no_timer_check` is needed.
+  - Everything slice 3 measured: the workloads, the clock's drift, the
+    endurance run.
   - A host NMI or machine check that arrives while the guest runs.
   - Loading a STAR with any of bits 31:0 set, which Intel calls reserved.
     Under Fusion a guest's WRMSR of one was accepted, and so was the kext's
