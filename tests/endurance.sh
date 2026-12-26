@@ -62,19 +62,24 @@ set -- ${t:-0 0}; [ "$1" -gt 0 ] && [ "$2" -eq 0 ]; check results $? "$1 results
 n=$(grep -c ' compile 0 RESULT ' results.log 2>/dev/null); [ "${n:-0}" -gt 0 ]; check compile $? "${n:-0} compiles finished"
 [ -e hvf.log ] && [ ! -s hvf.log ]; check kext-log $? "$(if [ -e hvf.log ]; then echo "$(wc -l < hvf.log | tr -d ' ') warnings $(head -1 hvf.log)"; else echo "no log"; fi)"
 
-w='soft lockup|rcu.*stall|Marking clocksource .* unstable|Marking TSC unstable|hung_task|blocked for more than|I/O error|BUG:|Call Trace'
-have alpine.log && ! grep -aEq "$w" alpine.log
-check guest-log $? "$(if have alpine.log; then echo "$(grep -aEc "$w" alpine.log) bad lines $(grep -aEm1 "$w" alpine.log)"; else echo "no log"; fi)"
+w='soft lockup|rcu.*stall|Marking clocksource .* unstable|Marking TSC unstable|hung_task|blocked for more than|I/O error|BUG:|Call Trace|Kernel panic'
+have alpine.log console && ! grep -aEq "$w" alpine.log console
+check guest-log $? "$(if have alpine.log console; then echo "$(cat alpine.log console | grep -aEc "$w") bad lines $(cat alpine.log console | grep -aEm1 "$w")"; else echo "no log"; fi)"
 
-# Sample 0 is the idle baseline and has no Alpine clock ("-").
-t=$(cat $(for i in $samples; do echo sample-$i.clock; done) /dev/null 2>/dev/null | awk -v m="$(cat minutes 2>/dev/null)" '
-    NF == 5 && $1 != "-" { mid = ($2 + $3) / 2; d = $1 - mid; e = ($3 - $2) / 2; s = mid - ($4 + $5) / 2
+# Sample 0 is the idle baseline and has no Alpine clock ("-"). A sample that
+# failed, or samples that stop early, would judge less than the whole run.
+t=$(for i in $samples; do [ "$i" = 0 ] || tail -1 sample-$i.clock | grep . || echo lost; done | awk -v m="$(cat minutes 2>/dev/null)" '
+    NF != 5 { lost++; next }
+    { mid = ($2 + $3) / 2; d = $1 - mid; e = ($3 - $2) / 2; s = mid - ($4 + $5) / 2
         if ($1 !~ /\.[0-9]/) coarse = 1
+        if (!n) first = mid; last = mid
         if (!n++) { lo = hi = d; slo = shi = s }
         if (d < lo) lo = d; if (d > hi) hi = d; if (s < slo) slo = s; if (s > shi) shi = s; if (e > err) err = e }
-    END { ok = n >= 2 && !coarse && m > 0 && shi - slo <= 0.5 && hi - lo < 4 * m / 240 + 2 * err
-        printf "%d %s%sdrift changed by %.3f s over %d samples (error up to %.3f s); wall against mach clock %.3f s",
-            !ok, (n && shi - slo > 0.5) ? "CLOCK INVALID, the dev guest was stepped; " : "", coarse ? "guest clock read in whole seconds; " : "", hi - lo, n, err, shi - slo }')
+    END { short = last - first < 60 * (0.9 * m - 2)
+        ok = n >= 2 && !coarse && !lost && !short && err <= 1 && m > 0 && shi - slo <= 0.5 && hi - lo < 4 * m / 240 + 2 * err
+        printf "%d %s%s%s%sdrift changed by %.3f s over %d samples (error up to %.3f s); wall against mach clock %.3f s",
+            !ok, (n && shi - slo > 0.5) ? "CLOCK INVALID, the dev guest was stepped; " : "", coarse ? "guest clock read in whole seconds; " : "",
+            lost ? lost " samples lost; " : "", short ? "the samples do not span the run; " : "", hi - lo, n, err, shi - slo }')
 check clock "${t%% *}" "${t#* }"
 [ ! -s host-clock ] || awk 'NR == 1 { a = $2; t = $1 } { b = $2; u = $1; e = $3 }
     END { printf "INFO: dev guest against the Mac Pro: %.3f s over %d s (error about %.3f s)\n", b - a, u - t, e }' host-clock
@@ -87,8 +92,12 @@ check zones "${t%% *}" "${t#* }"
 
 a=$(cat wired.before 2>/dev/null) b=$(cat wired.after 2>/dev/null)
 [ -n "$a" ] && [ -n "$b" ] && [ $((b - a)) -le 200 ]; check wired $? "${a:-no} pages before, ${b:-none} after"
-t=$(awk '{ n++; if ($2 == "ok") run = 0; else { f++; if (++run > most) most = run } }
-    END { printf "%d %d probes, %d failed, at most %d in a row", !(n && most < 2), n, f, most }' probe.log 2>/dev/null)
+# A probe is due every 60 s. Longer without one could hide a second failure.
+t=$(awk -v m="$(cat minutes 2>/dev/null)" '
+    { if (!n++) first = $1; else if ($1 - last > gap) gap = $1 - last; last = $1
+        if ($2 == "ok") run = 0; else { f++; if (++run > most) most = run } }
+    END { ok = n && most < 2 && gap <= 125 && last - first >= 60 * (m - 3)
+        printf "%d %d probes over %d s, %d failed, at most %d in a row, at most %d s apart", !ok, n, last - first, f, most, gap }' probe.log 2>/dev/null)
 check probe "$(echo "${t:-1}" | cut -d' ' -f1)" "$(echo "${t:-1 no log}" | cut -d' ' -f2-)"
 
 t=$(cat sample-1.hvf sample-$last.hvf 2>/dev/null | awk '/irqoff_hist/ { a = $2; b = $3; c = $4; d = $5; if (!n++) { a0 = a; b0 = b; c0 = c; d0 = d } }

@@ -3,7 +3,7 @@
 # Reading the counters while the kext comes and goes N times (default 50) must
 # not crash the machine or keep the kext from unloading. Leaves it loaded.
 n=${1:-50}
-make load >/dev/null 2>&1       # sets up /tmp/hvf-load; harmless if loaded
+make load HVF_VMX_IMPL=real >/dev/null 2>&1     # sets up /tmp/hvf-load; harmless if loaded
 ( while :; do sysctl kern.hvf; done ) > /tmp/count-reads 2>/dev/null & r1=$!
 ( while :; do sysctl -n kern.hvf.exits; done ) >/dev/null 2>&1 & r2=$!
 i=0; bad=0

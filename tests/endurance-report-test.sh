@@ -12,7 +12,8 @@ good() {        # a four-hour run without a fault, in $W/d
     echo 240 > minutes; echo 0 > ended
     printf 'compile aa\nnet-out bb\ndisk-write cc\n' > reference
     for i in 1 2 3; do printf '%s compile 0 RESULT compile aa\n%s net-out 0 RESULT net-out bb\n%s disk-write 0 RESULT disk-write cc\n' $i $i $i; done > results.log
-    printf '1 ok\n2 fail\n3 ok\n4 ok\n' > probe.log
+    awk 'BEGIN { for (i = 0; i < 239; i++) print i * 60, (i == 1 ? "fail" : "ok"), 1 }' > probe.log
+    printf 'hvftest login: \n' > console
     printf '[ 1.0] clocksource: Watchdog hpet read timed out. Readout sequence took: 1ns\n' > alpine.log
     : > hvf.log
     echo 65000 > wired.before; echo 65100 > wired.after
@@ -50,7 +51,15 @@ good; for i in 1 2 3 4 5; do printf 'kalloc.16 500\nkalloc.64 %s\nvm.pages 900\n
 good; for i in 1 2 3 4 5; do printf 'kalloc.16 500\nvm.pages %s\n' $((900 + i)) > "$W/d/sample-$i.zones"; done; expect "vm.pages growing" zones
 good; echo 65201 > "$W/d/wired.after"; expect "wired memory left" wired
 good; echo 64000 > "$W/d/wired.after"; expect "less wired than before" ""
-good; printf '5 fail\n6 fail\n' >> "$W/d/probe.log"; expect "two probes failed in a row" probe
+good; printf '14340 fail\n14400 fail\n' >> "$W/d/probe.log"; expect "two probes failed in a row" probe
+good; sed -i '' '100,101d' "$W/d/probe.log"; expect "three minutes without a probe" probe
+good; sed -i '' '100,$d' "$W/d/probe.log"; expect "probes that stopped early" probe
+good; : > "$W/d/sample-3.clock"; expect "a clock sample that failed" clock
+good; echo " 10800.1 10800.3 10850.1 10850.3" > "$W/d/sample-3.clock"; expect "a clock sample without the guest's" clock
+good; rm "$W"/d/sample-[45].*; expect "samples that stopped early" clock
+good; echo "19000.5 18999.1 19002.3 18049.1 18052.3" > "$W/d/sample-5.clock"; expect "a clock read too slowly to judge" clock
+good; echo 'Kernel panic - not syncing: Fatal exception' >> "$W/d/console"; expect "a panic on the console" guest-log
+good; rm "$W/d/console"; expect "no console" guest-log
 good; printf 'kern.hvf.entries: 500000\nkern.hvf.irqoff_hist: 499000 400 500 100\n' > "$W/d/sample-5.hvf"; expect "long interrupts-off windows" irqoff
 good; rm "$W/d/ended"; expect "a run that did not end" ended
 good; rm "$W"/d/*; expect "an empty directory" "ended results compile kext-log guest-log clock zones wired probe irqoff"

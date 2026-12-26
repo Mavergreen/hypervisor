@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 NAMES="boot disk-read disk-write disk-reread net-in net-out net-real compile"
-REF=${REF:-alpine/reference} WORK=/work LIMIT=
+REF=${REF:-alpine/reference} IMAGE=${IMAGE:-alpine/image} WORK=/work LIMIT=
 D=${ALPINE_DIR:-$HOME/vm-scratch/hvf-alpine}
 R=/private/var/tmp/hvf-alpine-run
 bad=0 skipped=
@@ -46,7 +46,8 @@ finish() {
 record=
 if [ "${1:-}" = --self-test ]; then
     accel=tcg REF=$(mktemp /tmp/alpine-ref.XXXXXX) WORK=/tmp/t
-    trap 'tools/alpine.sh kill tcg; kill $nc 2>/dev/null || true; rm -f "$REF"' EXIT
+    mine=
+    trap '[ -z "$mine" ] || tools/alpine.sh kill tcg; kill $nc 2>/dev/null || true; rm -f "$REF"' EXIT
     nc=
     printf '%s 42\n' silent dies twice sleeps right wrong > "$REF"
     ok=0
@@ -56,8 +57,15 @@ if [ "${1:-}" = --self-test ]; then
     # Look without connecting: nc -l serves one connection, then ends.
     expect 'port 2222 is taken' "$(tools/alpine.sh up tcg 2>&1)"
     kill $nc 2>/dev/null || true; nc=
-    tools/alpine.sh up tcg
+    rc=0; tools/alpine.sh up tcg || rc=$?
+    [ $rc -eq 3 ] || mine=1; [ $rc -eq 0 ] || exit 1
     expect 'QEMU from an earlier up is running' "$(tools/alpine.sh up tcg 2>&1)"
+    # A run that is refused must leave the guest it found alone.
+    expect '^FAIL boot' "$(REF=alpine/reference sh tests/alpine-work.sh tcg disk-read 2>&1)"
+    expect alive "$(tools/alpine.sh ssh tcg echo alive 2>&1)"
+    sed 's/^[0-9a-f]\{8\}/00000000/' alpine/image > "$REF.image"
+    expect '^FAIL image' "$(IMAGE=$REF.image REF=alpine/reference sh tests/alpine-work.sh tcg disk-read 2>&1)"
+    rm "$REF.image"
     tools/alpine.sh ssh tcg 'mkdir /tmp/t; cd /tmp/t
         w() { { echo "#!/bin/sh"; echo "$2"; } > $1; chmod 755 $1; }
         w silent ":"; w dies "echo RESULT dies 42; exit 1"; w twice "echo RESULT twice 42; echo RESULT twice 42"
@@ -73,7 +81,7 @@ if [ "${1:-}" = --self-test ]; then
     expect '^FAIL wrong: got 41, reference 42' "$(work wrong 30)"
     expect '^ok right' "$(work right 30)"
     expect '^WORK FAIL: 1 .*status 1$' "$(work wrong 30 >/dev/null; rc=0; o=$(finish) || rc=$?; echo "$o status $rc")"
-    [ $ok -eq 11 ] && echo "SELF-TEST PASS" || { echo "SELF-TEST FAIL: $ok of 11"; exit 1; }
+    [ $ok -eq 14 ] && echo "SELF-TEST PASS" || { echo "SELF-TEST FAIL: $ok of 14"; exit 1; }
     exit 0
 fi
 
@@ -89,11 +97,20 @@ for n in $asked; do
 done
 want() { case $asked in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
-www=
+# The image is the pinned artifact: a rebuilt one may hold other packages,
+# and then alpine/reference says nothing about it.
+if [ $accel = tcg ]; then dir=$D; else dir='$HOME/alpine'; fi
+if [ -n "$record" ]; then cp "$D/SHA256SUMS" "$IMAGE"; cp "$D/packages" alpine/packages; fi
+tools/alpine.sh on $accel "cd $dir && echo '$(cat "$IMAGE")' | shasum -s -a 256 -c -" ||
+    { fail image "not the one $IMAGE names; after a rebuild, record the reference again"; finish; }
+
+www= mine=
 trap 'if [ -n "$www" ]; then tools/alpine.sh on $accel "kill \$(cat $R/www.pid)" || true; fi
-      tools/alpine.sh kill $accel || true' EXIT
+      [ -z "$mine" ] || tools/alpine.sh kill $accel || true' EXIT
 trap 'exit 1' INT TERM
-tools/alpine.sh up $accel || { fail boot "it did not come up"; finish; }
+rc=0; tools/alpine.sh up $accel || rc=$?
+[ $rc -eq 3 ] || mine=1     # a guest that was there before is not ours to stop
+[ $rc -eq 0 ] || { fail boot "it did not come up"; finish; }
 if want disk-read; then work disk-read 1800; fi
 if want disk-write || want disk-reread; then work disk-write 1800; fi
 if want disk-reread; then

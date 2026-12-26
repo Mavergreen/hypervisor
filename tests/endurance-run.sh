@@ -20,6 +20,7 @@ finish() {
 }
 trap finish EXIT
 trap 'echo 1 > $L/ended; $A kill hvf; exit 1' INT TERM
+began=$(date +%s)
 sudo launchctl unload $ntp
 # Loaded afresh, so that the counters and the log are this run's alone.
 sudo kextunload -b com.schmonz.hvf 2> /dev/null
@@ -60,7 +61,7 @@ say "idle for ${BASELINE:-10} minutes"
 sleep $((${BASELINE:-10} * 60))
 sample 0
 wired > $L/wired.before
-$A up hvf || { echo 1 > $L/ended; exit 1; }
+$A up hvf || { [ $? -eq 3 ] || $A kill hvf; echo 1 > $L/ended; exit 1; }
 port=$L/port
 (cd $HOME/alpine && exec /usr/bin/python $HOME/hvf/tools/www.py $port) > $L/www.log 2>&1 & www=$!
 until [ -s $port ]; do sleep 1; done
@@ -73,14 +74,16 @@ work() {
 }
 (while [ $(date +%s) -lt $end ]; do work compile; done) & one=$!
 (while [ $(date +%s) -lt $end ]; do work net-out $(cat $port); work disk-write; done) & two=$!
-(n=0; while [ $(date +%s) -lt $end ]; do
+(while [ $(date +%s) -lt $end ]; do
     t=$(date +%s)
     if perl tools/timed.pl 50 $A ssh hvf true < /dev/null > /dev/null 2>&1; then r=ok; else r=fail; fi
     echo "$t $r $(($(date +%s) - t))" >> $L/probe.log
-    [ $((n % 10)) -ne 5 ] || $A ssh hvf dmesg < /dev/null >> $L/alpine.log
-    n=$((n + 1))
     s=$((t + 60 - $(date +%s))); [ $s -le 0 ] || sleep $s
 done) & three=$!
+# Apart from the probes, so that a guest that hangs cannot hold one up.
+(while [ $(($(date +%s) + 300)) -lt $end ]; do
+    sleep 300; perl tools/timed.pl 50 $A ssh hvf dmesg < /dev/null >> $L/alpine.log
+done) & four=$!
 
 # Hourly, or four times in a shorter run; the first a minute in, the last at the end.
 sleep 60; sample 1
@@ -92,12 +95,16 @@ while [ $(($(date +%s) + step)) -le $((end + 60)) ]; do
     sample $i
 done
 say "the time is up"
-wait $one $two $three
-$A ssh hvf dmesg < /dev/null >> $L/alpine.log
+wait $one $two $three $four
+perl tools/timed.pl 50 $A ssh hvf dmesg < /dev/null >> $L/alpine.log
 rc=0; $A down hvf || rc=1
 sleep 30
 wired > $L/wired.after
-sudo dmesg | awk '/hvf: loaded/ { s = ""; next } /hvf:/ && !/unloaded/ { s = s $0 "\n" } END { printf "%s", s }' > $L/hvf.log
+# From the system's log, since dmesg keeps only the last 16 KB. No load line
+# means that the log does not reach back to the start.
+sudo syslog -k Sender kernel -k Message S 'hvf:' -k Time ge $began |
+    awk '/hvf: loaded/ { s = ""; seen = 1; next } /hvf:/ && !/unloaded/ { s = s $0 "\n" }
+        END { if (!seen) print "hvf: no load line in the log"; printf "%s", s }' > $L/hvf.log
 cp /private/var/tmp/hvf-alpine-run/console $L/console
 say "ended, status $rc"
 echo $rc > $L/ended

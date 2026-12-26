@@ -1,7 +1,8 @@
 #!/bin/sh
 # usage (on the host; ACCEL is tcg or hvf):
 #   tools/alpine.sh push            copy the image set to the dev guest's ~/alpine
-#   tools/alpine.sh up ACCEL        boot it; returns when ssh answers
+#   tools/alpine.sh up ACCEL        boot it; returns when ssh answers; status 3:
+#                                   refused, something else is running there
 #   tools/alpine.sh reboot ACCEL    reboot it, keeping what it wrote
 #   tools/alpine.sh ssh ACCEL CMD   run a command in it as root
 #   tools/alpine.sh send ACCEL SRC CMD   the same, fed by the output of SRC,
@@ -26,7 +27,7 @@ case $cmd in
 push) accel=hvf ;;
 up|reboot|ssh|send|down|kill|on)
     case $accel in tcg|hvf) shift 2 ;; *) die "ACCEL must be tcg or hvf" ;; esac ;;
-*) sed -n 2,17p "$0" >&2; exit 2 ;;
+*) sed -n 2,18p "$0" >&2; exit 2 ;;
 esac
 
 if [ "$accel" = tcg ]; then
@@ -83,8 +84,8 @@ push)       # only what is missing or different there
     on 'cd alpine && shasum -a 256 -c SHA256SUMS'
     ;;
 up)
-    if on "$alive"; then die "a QEMU from an earlier up is running, pid $(on "cat $R/pid0") [$accel]"; fi
-    if on 'nc -z 127.0.0.1 2222 >/dev/null 2>&1'; then die "port 2222 is taken [$accel]"; fi
+    if on "$alive"; then echo "alpine: a QEMU from an earlier up is running, pid $(on "cat $R/pid0") [$accel]" >&2; exit 3; fi
+    if on 'nc -z 127.0.0.1 2222 >/dev/null 2>&1'; then echo "alpine: port 2222 is taken [$accel]" >&2; exit 3; fi
     [ $accel = tcg ] || on 'kextstat | grep -q com.schmonz.hvf ||
         (cd ~/hvf && make load HVF_VMX_IMPL=real >/dev/null 2>&1)' || die "the kext does not load"
     on "$sudo rm -rf $R; mkdir $R; cd $R
