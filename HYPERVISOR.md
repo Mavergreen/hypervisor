@@ -1,0 +1,424 @@
+# HYPERVISOR.md
+
+Backporting a Hypervisor.framework-compatible `-accel hvf` provider to OS X 10.9
+Mavericks, so that stock QEMU (and other HVF consumers) get near-native x86
+virtualization on an unpatchable 2013 OS.
+
+## Goal
+
+Give a Mavericks host a working `hvf` accelerator that **stock QEMU 11 already
+knows how to link against**, without patching QEMU and without Apple's
+Hypervisor.framework (which does not exist below 10.10). The novelty lives
+*underneath* the interface QEMU expects, not in QEMU itself. This is
+general-purpose: it accelerates any x86 guest (Linux, the BSDs, Windows), not
+just macOS guests.
+
+## Why the obvious routes don't work
+
+- **Backport Apple's Hypervisor.framework binaries.** Dead on arrival. HVF is
+  not a self-contained kext: the framework dylib forwards to XNU via *machdep
+  syscalls* (`%RAX = 0x3000000` for `hv_vm_*`, `0x3000001` for `hv_vcpu_*`), and
+  the syscall dispatch + trap-table scaffolding (`hv_set_traps`, the
+  `hv_vmx_vcpu_t::get_traps` machinery) lives in the **kernel binary** that Apple
+  shipped starting in 10.10. Mavericks' XNU has none of that routing. Copying the
+  dylib/kext hits missing kernel entry points.
+
+- **Backport the XNU kernel side.** Would mean building and booting a custom XNU
+  on 10.9 with a major subsystem merged across a kernel-version boundary. Research
+  project, not a component.
+
+- **Reuse Intel HAXM as the VT-x engine under an HVF-shaped shim.** Blocked twice
+  over:
+  - QEMU **removed** the `hax` accelerator before v8.2 (deprecated 8.0, code
+    deleted June 2023). QEMU 11 has no `hax` backend. What QEMU 11 *knows* is
+    `hvf`, `kvm`, `whpx`, `tcg`.
+  - HAXM exposes a **cooked, KVM-like `vcpu_state`** and hides the VMCS. QEMU's
+    HVF backend does **raw** `hv_vmx_vcpu_read/write_vmcs`. A shim translating raw
+    VMCS ops onto HAXM's hidden-VMCS interface has nowhere to route the fields
+    HAXM doesn't surface. The hard 20% is impossible, not just hard.
+  - HAXM is archived (read-only since Jan 2023) and flagged by Intel with "known
+    security escapes." Useful as *reference reading*, not as a dependency.
+
+## The route that actually fits
+
+Reimplement, for 10.9, only the slice of HVF that QEMU exercises — but expose it
+through an interface **we** define, bypassing Apple's XNU syscall convention
+entirely.
+
+1. **A VT-x/EPT kext for the 10.9 kernel.** Does the real ring-0 work: `VMXON`,
+   VMCS alloc/load, EPT nested paging, the VM-entry/exit loop, MSR handling.
+   Exposes itself to userspace via its own ioctl interface (not Apple's machdep
+   syscall numbers). This is the bulk of the effort and the real risk.
+
+2. **A shim `Hypervisor.framework` dylib** exporting exactly the `hv_*` /
+   `hv_vmx_*` symbols QEMU 11's HVF backend imports, forwarding to the kext. This
+   is tractable *because we control both sides*: the kext interface is designed to
+   expose raw VMCS access, which is precisely what HVF's contract wants. The
+   impedance mismatch that killed the HAXM route doesn't exist here.
+
+   **Measured symbol surface** (2026-12-25: fetched QEMU master, `VERSION`
+   11.2.50, `accel/hvf/` + `target/i386/hvf/`, and ran
+   `grep -rhoE '\bhv_[a-z_0-9]+\(' accel target include | sort | uniq -c`).
+   Twenty entry points, not a dozen:
+   - `hv_vm_create`, `hv_vm_map`, `hv_vm_unmap`, `hv_vm_protect` (dirty logging)
+   - `hv_vcpu_create` / `hv_vcpu_destroy`
+   - `hv_vcpu_read_register` / `hv_vcpu_write_register` — the 16 GPRs, RIP,
+     RFLAGS, plus `HV_X86_CR2`, `DR0`–`DR7`, `TPR`, `XCR0`
+   - `hv_vmx_vcpu_read_vmcs` / `hv_vmx_vcpu_write_vmcs` (raw VMCS; 37 distinct
+     fields, including one host field, `VMCS_HOST_FS_BASE`)
+   - `hv_vcpu_run_until(fd, HV_DEADLINE_FOREVER)` — **called unconditionally**
+     (`target/i386/hvf/hvf.c:1031`). Plain `hv_vcpu_run` is not called at all, and
+     there is no `__MAC_10_16` gate left. The shim must export `hv_vcpu_run_until`.
+   - `hv_vcpu_interrupt` — the vCPU kick (`hvf.c:223`)
+   - `hv_vcpu_read_msr` / `hv_vcpu_write_msr`, `hv_vcpu_enable_native_msr`
+   - `hv_vcpu_read_fpstate` / `hv_vcpu_write_fpstate`
+   - `hv_vcpu_invalidate_tlb`, `hv_vcpu_get_exec_time`
+   - `hv_vmx_read_capability` (`PINBASED`, `PROCBASED`, `PROCBASED2`, `ENTRY`).
+     It must report what the kext supports, not the raw MSRs: QEMU turns on
+     whatever the capability allows.
+
+   The set is still closed and enumerable, but about a third of it (MSRs, FPU
+   state, kick, protect) needs real kernel-side mechanism, not a forwarder.
+
+   **The build finds HVF by framework, not by symbol.** `meson.build:914` uses
+   `dependency('appleframeworks', modules: 'Hypervisor')`. The pkgsrc QEMU 11.1.3
+   on this host reports only `tcg` under `-accel help`. So the shim ships as a
+   real `Hypervisor.framework` bundle with headers. Whether meson will find one
+   outside `/System/Library/Frameworks` is UNVERIFIED.
+
+3. **QEMU sees stock `hvf`** and needs zero patches. That's the payoff and the
+   correctness argument in one.
+
+### Why this is "hard but bounded" rather than "from scratch"
+
+The VMX/EPT core is not novel code — it's what every hypervisor implements, and
+there are clean-licensed reference implementations. Confirmed this session:
+
+- **Veertu `vdhh`** (Veertu Desktop Hosted Hypervisor,
+  `github.com/veertuinc/vdhh`): **QEMU's own `target/i386/hvf/` backend is adapted
+  from vdhh** (per QEMU's `target/i386/hvf/README.md`). This is the most valuable
+  reference: vdhh was a *full desktop hypervisor*, so its lineage contains the
+  VMX-handling logic itself — the very code that became QEMU's HVF consumer. The
+  emulation helpers QEMU carries (`x86_emu`, `x86_decode`, `x86_mmu`, `x86_task`)
+  descend from it. Reading vdhh shows both sides of the boundary we're splitting.
+- **xhyve / HyperKit** (BSD-2-Clause): a second HVF *consumer*, not a donor for
+  the kext. Measured 2026-12-25 on the local `xhyve` checkout (`dfbe09b`):
+  `src/vmm/intel/` holds only `vmcs.c`, `vmx.c`, `vmx_msr.c`; there is no
+  `ept.c`, and grep finds no `vmxon`, `vmx_enable` or `vmx_setup_host_state`.
+  The port to HVF deleted the ring-0 half. Its `hv_*` usage (13 symbols) is a
+  useful second check on the shim surface.
+- **NetBSD NVMM** (BSD-2-Clause, `sys/dev/nvmm/x86/nvmm_x86_vmx.c`, 3961 lines,
+  fetched 2026-12-25): **the donor for ring-0 mechanism.** Already kernel-mode,
+  one file, and it has what xhyve lacks: `vmx_vmcs_enter`/`vmx_vmcs_leave`
+  (VMCS ownership under preemption), `vmx_change_cpu`, `vmx_init_ctls` (true
+  control MSRs), `vmx_suspend`/`vmx_resume`, host-state and FPU handling in
+  `vmx_vcpu_run`. Two things it does not give us: EPT tables (it uses NetBSD's
+  pmap, `pmap_ept_*`) and page allocation (`uvm_*`).
+- **XNU's own VMX KPI.** `host_vmxon(boolean_t exclusive)` / `host_vmxoff()` are
+  declared in `Kernel.framework/Headers/i386/vmx.h` and listed in the Mach KPI
+  on 10.9.5 (measured with `nm`). The kernel does VMXON on every CPU and redoes
+  it after sleep (`vmx_suspend`/`vmx_resume` are in `/mach_kernel`). Use it with
+  `exclusive = FALSE`; Fusion's `com.vmware.kext.vmx86` is loaded on this host
+  and would conflict with a hand-rolled VMXON.
+- **HAXM's** and **VirtualBox's** Darwin kexts: reading only, for the parts that
+  are Darwin-specific (pinning user memory, per-CPU calls). UNVERIFIED which
+  versions built for 10.9.
+- **pagetable.com `hvdos`**: minimal VMCS-field setup template showing what an
+  HVF consumer expects.
+
+Note the QEMU HVF backend does its *own* VMCS setup and a fair amount of x86
+emulation in-tree (instruction decode, MMU, task-switch), calling HVF only for
+GPRs, VMCS field access, MSR enable, capability reads, and run. That means the
+kext's job is precisely the VMX/EPT *mechanism* (VMXON, VMCS load, EPT, entry/
+exit) — QEMU supplies the *policy* on top. Clean division of labor, and it's why
+the shim surface is as small as it is.
+
+Mavericks predating strict kext-signing enforcement genuinely helps: loading an
+unsigned kext is far easier on 10.9 than on 10.10+.
+
+### The precedent gap (the honest risk)
+
+VT-x from a third-party kext on pre-10.10 OS X is well precedented: Fusion does
+it on this host today, and the kernel exports `host_vmxon` for exactly that. What
+has no precedent is the *interface*: a kext that hands raw VMCS access to user
+space under Apple's HVF contract, with QEMU's backend as the client. The risks
+that follow from that:
+
+- **Fidelity.** QEMU depends on HVF behavior Apple never documented: which VMCS
+  fields are preset after `hv_vcpu_create`, which controls are forced or masked,
+  what `hv_vmx_read_capability` hides. The fix is an oracle: run the same probe
+  against Apple's real framework on an Ivy Bridge Mac booted into 10.10–10.15
+  (the i7-3720QM qualifies) and diff.
+- **Host state.** Bad guest state fails VM entry cleanly. Bad host state resets
+  the machine with no panic log, or corrupts it quietly. Everything VM exit
+  clobbers must be put back: GDTR/IDTR limits, LDTR, DR7, FPU/XSAVE and CR0.TS,
+  and the syscall MSRs once native MSRs are enabled.
+- **Safety of the interface.** Raw VMWRITE from user space is arbitrary ring-0
+  code execution unless the kext whitelists fields and owns host state, EPTP and
+  the bitmaps. That matters before any CI runner executes untrusted code.
+- **Can QEMU 11 with `--enable-hvf` build on 10.9 at all?** Unmeasured, cheap to
+  measure, and independent of the kext.
+
+## Payoff: what a working `hvf` unlocks
+
+The single primitive is: **fast hardware virtualization of x86 guests on the
+10.9 host, from a kext we wrote and can audit.** Everything below is a consumer of that one artifact.
+
+### Tier 1 — direct HVF consumers (each still needs its own 10.9 build)
+
+- **QEMU `-accel hvf`** — near-native x86 guests: Linux, NetBSD and the other
+  BSDs, Windows, illumos, Haiku. (NetBSD/amd64 here is the substrate for the
+  smolBSD + quaude capability detailed below.)
+- **HyperKit / xhyve** — lightweight headless Linux-VM substrate.
+- **Lima / Podman machine / colima** — "Linux VM + dev/container env" tools;
+  QEMU/vfkit consumers. Lima is the cleanest Unix-composable fit.
+
+### Tier 2 — the largest indirect win: containers
+
+A fast Linux VM means **every modern tool that ships as a Linux container runs on
+the Mavericks host** (through the VM, at usable speed): current databases,
+language runtimes newer than anything 10.9's clang will build, data/devops
+tooling, LLM-serving stacks. This is the escape hatch from the "modern toolchain
+won't build natively on 10.9" wall (the pkgsrc assembler / gcc10 struggles):
+what won't build natively, run in a container instead.
+
+### Tier 3 — CI runners (directly on-interest)
+
+A self-hosted GitHub Actions runner on the Mavericks box could spin up Linux —
+or via QEMU-hvf, NetBSD and other BSD — VMs per job at real speed. Turns the
+oracle host into a viable substrate for the `vmactions` / `cross-platform-actions`
+style of exotic-OS CI, instead of TCG's crawl.
+
+## Concrete first proof-of-value: replace VMware Fusion in `mavericks-docker`
+
+`schmonz/mavericks-docker` today = `docker` CLI on 10.9 → boot2docker (TinyCore)
+Linux guest → **VMware Fusion 8**. The guest is architecturally mandatory
+(containers need a Linux kernel; boot2docker *is* it) and HVF does **not** remove
+it. What HVF removes is **Fusion** — the one un-auditable proprietary blob in an
+otherwise from-source, pinned, gated stack.
+
+- Fusion 8 (proprietary suite, `vmmon`/`vmnet` kexts, license, GUI puppeteering)
+  → a hypervisor we control.
+- Two swap options:
+  - **QEMU `-accel hvf`** boots the existing boot2docker ISO directly. No
+    HyperKit port needed; reuses the very accelerator the shim exists to provide.
+    Collapses the chain to "shim + a QEMU invocation." Preferred if the shim is
+    being built anyway.
+  - **HyperKit** — leaner for the pure-container case, but a second 10.9 port.
+- Either fits the repo's existing `components/` + CMake-gate structure as a new
+  pinned, from-source component.
+
+This is the bounded, testable win that justifies the kext work in a way "faster
+VMs someday" does not.
+
+## Second payoff: quaude in a fast NetBSD microVM (smolBSD) on the oracle host
+
+The most *on-stack* capability. Chain:
+
+**HVF → fast NetBSD/amd64 guest under `qemu -accel hvf` → smolBSD microVM →
+runs `quaude` natively → a daily-drive Claude Code on the Mavericks oracle box.**
+
+Why each link holds:
+
+- **smolBSD rides qemu-hvf: confirmed-supported.** smolBSD (NetBSDfr / iMil's
+  microVM toolkit atop the `netbsd-MICROVM` kernel) **explicitly lists macOS as a
+  host** for creating/running its microVMs, requiring a machine with Intel VT-x or
+  AMD-V running NetBSD, Linux, or macOS. On macOS the only VT-x route for QEMU is
+  HVF (no KVM; HAXM dead) — so "smolBSD on macOS" *is* "smolBSD on qemu-hvf." The
+  HVF backport extends that already-supported path down to 10.9.
+- **Guest run speed: HVF's core deliverable.** Near-native VT-x execution of the
+  NetBSD/amd64 guest. This is the daily-drive requirement, and it's exactly what
+  the accelerator provides.
+- **quaude runtime: already solved, and by a mechanism we understand.**
+  `schmonz/clode` re-bases Claude Code off Bun/Node onto **txiki.js/QuickJS**,
+  fusing the Claude Code bundle (compiled to QuickJS bytecode) + a node-compat
+  runtime into one native executable, `quaude`, needing no Node/npm on disk. It
+  explicitly targets NetBSD/amd64 (asset floor `netbsd9.4-amd64`). **This
+  dissolves the Bun-on-NetBSD wall entirely** — that wall is the whole problem
+  clode exists to solve. quaude is QuickJS, not Bun; it runs in the guest with no
+  portability layer.
+
+Machine-type nuance (affects boot snappiness, not daily usability):
+
+- **Guaranteed path:** `q35`/`pc` machine + `-accel hvf` + a normal NetBSD/amd64
+  kernel. Near-native *run* speed; ordinary boot time. Sufficient for a
+  daily-driver you boot occasionally and work in.
+- **Unverified upside:** the `netbsd-MICROVM` kernel + QEMU `microvm` machine type
+  + PVH direct-kernel boot (the ~10ms-boot, no-PCI/no-ACPI party trick). This is a
+  *machine model* independent of the accelerator, so it *should* compose with HVF
+  — but every smolBSD demo exercises it under KVM/NVMM, and I have **not** verified
+  `microvm`/PVH works under the `hvf` accelerator specifically. Treat as bonus,
+  not requirement. (MICROVM is upstreamed into NetBSD 11.)
+
+Honest feature floor: quaude runs *core* Claude Code minus the Bun-native extras
+its README lists as stubbed/missing — image/sharp, audio capture, computer-use,
+SQLite-backed bits, MSAL, runtime TypeScript. For a coding agent in a NetBSD
+microVM that residual set is the part you want and the omissions are irrelevant in
+that context. State the capability as "core quaude," not "all of Claude Code."
+
+Why this entry matters more than the container one for *this* stack: it's NetBSD
+(pkgsrc + BSD expertise apply inside the guest), it reuses the clode/QuickJS-NG
+work already in flight, it ties to the NetBSDfr/iMil community connection, and the
+guest doubles as a native-speed NetBSD dev environment on the oracle host
+independent of quaude (Consommé compat testing, pkgsrc builds that won't run on
+Mavericks natively). It is the most "you"-shaped demonstration of the HVF payoff.
+
+## What HVF does NOT unlock (boundary, to avoid overclaiming)
+
+- **Native macOS tooling wanting a newer OS** (modern Xcode/Homebrew, 10.13+
+  APIs). Domain of the Wowfunhappy Mach-O wrapper + avxemu, not virtualization.
+- **New macOS *guest* versions.** HVF makes 10.6–10.8 Intel guests *faster*; it
+  doesn't make later macOS bootable under the VMM.
+- **ARM / Apple Silicon guests.** x86 host, x86 HVF. ARM guests only under slow
+  TCG; arm64 macOS guests categorically off the table.
+- **AVX-dependent *native* Mavericks binaries.** avxemu's job; a VM doesn't help
+  native code.
+- **Modern VM-manager GUIs (UTM, etc.).** UTM is not a hypervisor — it's a
+  SwiftUI / Mac Catalyst frontend over QEMU (and, on Apple Silicon,
+  Virtualization.framework). Two independent blockers on 10.9: (a) its UI stack
+  (SwiftUI/Catalyst) hard-requires macOS 11+ and can't be backported — the same
+  native-GUI-modernity wall as the Xcode/Homebrew row; (b) its acceleration value
+  is *upstream* of it — the QEMU+HVF engine is exactly what this project already
+  provides directly, so "porting UTM" adds a non-portable GUI on top of an engine
+  you already have. Note also that UTM's HVF-accelerated fast path is the
+  aarch64 / Virtualization.framework route on Apple Silicon, not raw Intel
+  Hypervisor.framework — not the interface being shimmed here. **The 10.9-viable
+  analogue is a thin AppKit (not SwiftUI) wrapper over the QEMU-hvf invocations**,
+  in the ClassicMac / Retro68 `LaunchAPPL` mold (pluggable backend + uniform
+  Mac-native front-end). That wrapper is buildable on Mavericks; UTM itself is
+  not.
+
+## Dependency chain (effort shape)
+
+1. **Backport HVF to 10.9** (kext + shim) — the wall. Weeks–months, ring-0,
+   panic-debugged. Everything else is downstream.
+2. Consumers (QEMU-hvf / HyperKit / Lima) — each a build-on-10.9 port, but all
+   *consumers* of the one shim. A faithful shim makes them "just another HVF
+   client."
+3. Guest images / boot2docker ISO — already from-source in `mavericks-docker`.
+4. CLIs / higher tooling — unchanged; they talk to the daemon in the guest.
+
+Gating question for the whole edifice: **does step 1 work?**
+
+## Relation to NVMM, and the alternatives set aside
+
+Decided 2026-12-25; see the measurements under "reference implementations".
+
+- **HVF cannot sit on top of NVMM.** NVMM's interface is cooked: state goes in
+  and out as `NVMM_X64_STATE_*` groups, and exits arrive as `NVMM_VCPU_EXIT_*`
+  (MEMORY, IO, RDMSR, WRMSR, HALTED, CPUID, …) after the kernel has handled CR
+  access, XSETBV and exception exits itself and chosen the VMCS controls. QEMU's
+  HVF backend reads raw exit reason, qualification, instruction length and
+  IDT-vectoring fields and writes the controls. Guest-state fields would map;
+  controls and raw exit data would have to be faked. Same mismatch that ruled
+  out HAXM.
+- **NVMM can sit on top of HVF.** Raw is a superset of cooked; a `libnvmm`-shaped
+  layer over `hv_*` is what xhyve and QEMU's HVF backend each already do in
+  user space. So the raw-VMCS kext is the right bottom layer, and it leaves room
+  for an NVMM front-end later.
+- **So: neither stacked on the other. One kext core, mechanism taken from
+  NVMM's VMX backend, HVF-shaped raw interface on top.** NVMM's in-kernel exit
+  handlers (`vmx_exit_*`, `vmx_inkernel_*`) are policy and get dropped; in HVF
+  the client owns that.
+- **Port NVMM whole and use QEMU's `-accel nvmm`** (it is upstream:
+  `target/i386/nvmm/`, enabled only for `host_os == 'netbsd'` at
+  `meson.build:927`). Less kernel design and no fidelity problem, but it needs a
+  QEMU patch, serves no other HVF consumer, and still needs the same Darwin
+  porting of memory and CPU glue. Kept as the fallback if HVF fidelity proves
+  intractable. Effort UNVERIFIED.
+- **VirtualBox 5.1.x for the `mavericks-docker` Fusion swap.** Open source, own
+  VT-x kext, and boot2docker's original substrate. If it runs on 10.9
+  (UNVERIFIED, from memory) it delivers that one payoff with no kernel work. It
+  does nothing for modern QEMU or other HVF consumers.
+
+## Open items to verify before committing code
+
+- **RESOLVED (corrected 2026-12-25) — Exact `hv_*` surface.** Measured from QEMU
+  master: 20 entry points, closed set, listed above. `hv_vcpu_run_until` is
+  required, not skippable.
+- **RESOLVED (corrected 2026-12-25) — reference implementations.** NVMM for
+  ring-0 mechanism, `host_vmxon` for VMXON, xhyve and QEMU as consumers, `vdhh`
+  as QEMU's lineage. xhyve is not a donor.
+- **Does QEMU 11 `--enable-hvf` build and link on 10.9 against a stub
+  framework?** OPEN. First task in the plan.
+- **What does Apple's HVF report and preset on Ivy Bridge?** OPEN. Needs the
+  oracle run on the i7-3720QM under 10.10–10.15.
+- **Does Fusion 8.5.10 expose VMX, EPT and unrestricted guest to a 10.9 guest
+  with `vhv.enable = "TRUE"`?** VMX: RESOLVED, yes. Measured 2026-12-25 in the
+  `hvfdev` guest (10.9.5 13F34, built by `tools/devvm.sh`):
+  `sysctl machdep.cpu.features | tr ' ' '\n' | grep -x -E 'VMX|VMM'` prints
+  `VMX` and `VMM`. EPT and unrestricted guest: still OPEN; they are only
+  visible in capability MSRs, which need ring 0 (plan Task 5).
+- **How tightly `mavericks-docker` wires in Fusion's device/network model** vs.
+  treating the runner as swappable — decides whether a QEMU-hvf swap is a small
+  `components/` change or a deeper run-path rework. **STILL OPEN — attempted, not
+  resolved.** Could not fetch `components/boot2docker` or the CMake presets
+  (GitHub tree/blob URLs weren't fetchable; search didn't surface file bodies).
+  Need the raw source (paste, or raw.githubusercontent URLs) to assess. What the
+  *general* boot2docker-on-Fusion lineage (docker-machine `vmwarefusion` driver)
+  couples to, as a checklist for reading the repo:
+  - **VM lifecycle** via `vmrun start/stop ... nogui` → maps cleanly to managing a
+    `qemu -accel hvf` process.
+  - **Guest file/command injection** via `vmrun CopyFileFromHostToGuest` +
+    `runScriptInGuest` (how certs/userdata reach the guest) → **no QEMU
+    equivalent**; re-architect to SSH-into-guest, virtio-9p, or cloud-init. Likely
+    coupling point #1.
+  - **IP discovery** by scraping Fusion DHCP leases
+    (`/var/db/vmware/vmnet-dhcpd-vmnet8.leases`) → *simpler* under QEMU user-net
+    with fixed `hostfwd=tcp::2376`.
+  - **Shared folders** via Fusion HGFS (historically fragile) → virtio-9p or drop.
+    Likely coupling point #2.
+  The swap is small iff the repo provisions the guest in a way that doesn't lean
+  on `vmrun`'s in-guest injection / HGFS; deeper iff it does. Unknown until the
+  source is read.
+- **Lima's backend requirements** — whether its QEMU driver rides on a
+  hypothetical QEMU-hvf without wanting newer-macOS APIs of its own.
+- **Mavericks kext-load / entitlement specifics** — expected permissive on 10.9
+  (the DTS entitlement enforcement that bites on Big Sur+ shouldn't apply), but
+  confirm nothing gates kext loading or `task_for_pid` in a way that interferes.
+- **Whether anyone has relocated xhyve/bhyve VMX into a standalone kext** —
+  moot. xhyve has no ring-0 code to relocate; NVMM is the donor.
+
+## Status of claims in this document
+
+Measured 2026-12-25 on the MacPro6,1 (10.9.5, 13F1911, Xeon E5-1650 v2), with the
+commands quoted inline where each claim appears: the QEMU `hv_*` surface and
+framework build gate; xhyve's missing ring-0 half; the `host_vmxon` KPI and the
+loaded `vmx86` kext; NVMM's file, license and function inventory; QEMU's NVMM
+backend being NetBSD-only; Apple's `hv_x86_reg_t` order (from the 10.10 SDK
+`hv_arch_x86.h`, identical in size through 10.15). Other facts from that pass:
+`kvtophys` is in no KPI; `vm_map_wire` and `mp_rendezvous_no_intrs` are in the
+Unsupported KPI; only Command Line Tools are installed (clang-600), not Xcode;
+`boot-args` is `kext-dev-mode=1`.
+
+Grounded in the original session's searches (some since corrected above): the 10.10 HVF boundary; the machdep-syscall
+/ XNU trap-table mechanism; QEMU's removal of `hax` before 8.2 and HAXM's
+QEMU≤7.2 / archived / security-flagged status; HAXM's cooked KVM-like interface;
+xhyve/HyperKit's BSD-licensed VMX core and 10.10.3+ floor; the contents of
+`schmonz/mavericks-docker` (Fusion 8 run-dep, boot2docker guest, CMake/Go glue);
+**the exact `hv_*` symbol surface QEMU's x86 HVF backend calls** (read from
+`target/i386/hvf/` `hvf.c`, `vmx.h`, `x86_cpuid.c`, and the vcpu-struct/CPU-kick
+patch series); and **that QEMU's HVF backend is adapted from Veertu `vdhh`** (per
+QEMU's `target/i386/hvf/README.md`).
+
+Not independently verified: whether any HAXM build loads on the 10.9 kernel (moot
+— HAXM is reference-only now); Fusion's precise guest-version matrix; whether
+anyone has relocated a userspace VMX core into a pre-10.10 kext (none found); and
+the internal wiring of `mavericks-docker`'s run path (Fusion coupling) — fetch
+*attempted this session and failed*; the coupling checklist above is
+ecosystem-general (docker-machine `vmwarefusion` lineage), not read from the
+actual repo. Flagged inline above.
+
+UTM assessment (boundary section) grounded in: UTM being a QEMU +
+Virtualization.framework frontend with a SwiftUI/Catalyst UI requiring macOS 11+,
+and its Intel HVF path reducing to QEMU+HVF. Consistent with UTM's documented
+architecture; not re-verified against a just-pulled UTM source tree this session.
+
+smolBSD + quaude entry grounded in: smolBSD's project page listing macOS as a
+supported host requiring VT-x/AMD-V; the `netbsd-MICROVM` kernel / QEMU `microvm`
+machine type being upstreamed into NetBSD 11; smolBSD demos running under
+KVM/NVMM (hence the `microvm`-under-HVF caveat); and `schmonz/clode`'s README
+(fetched this session) — quaude = Claude Code re-based onto txiki.js/QuickJS,
+fused to one native executable, NetBSD/amd64 target with a documented
+stubbed-feature floor. Not verified: that QEMU's `microvm` machine + PVH boot
+works specifically under `-accel hvf` (flagged inline as unverified upside).
