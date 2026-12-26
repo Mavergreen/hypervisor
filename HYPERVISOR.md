@@ -300,6 +300,9 @@ Mavericks natively). It is the most "you"-shaped demonstration of the HVF payoff
 
 Gating question for the whole edifice: **does step 1 work?**
 
+**Answer so far (2026-12-26): yes under nested VT-x, not yet tried on metal.**
+See "Open items" for the measurement.
+
 ## Relation to NVMM, and the alternatives set aside
 
 Decided 2026-12-25; see the measurements under "reference implementations".
@@ -373,6 +376,35 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   "EPT and unrestricted guest are available" (secondary-control allowed-1 bits
   1 and 7, MSR `0x48b`) pass. VMCLEAR, VMPTRLD, VMPTRST, VMREAD and VMWRITE on
   a kext-allocated VMCS work there too.
+- **PARTLY RESOLVED 2026-12-26 — step 1 works under nested VT-x; metal and
+  the Apple oracle are still OPEN.** Measured in the `hvfdev` guest (10.9.5
+  13F34, 2 vCPUs, Fusion 8.5.10 on the MacPro6,1) at commit `bfee79a` plus the
+  probe's repeat loop:
+  - `tools/guesttest.sh test HVF_VMX_IMPL=real` prints `ALL PASS`. The guest
+    page holds `cpuid; hlt; inc %bx; hlt` at GPA 0x1000, entered in real mode
+    through EPT with unrestricted guest. Observed: exit reason 10 with RIP
+    0x1000 and instruction length 2; reason 12 at RIP 0x1002; reason 12 at RIP
+    0x1004 with RBX one higher than the probe set it.
+  - With one `yes > /dev/null` per guest vCPU running,
+    `sudo ./probe/hvf_probe 10000` twice in a row: `ALL PASS (10000
+    iterations)` both times (47 s and 41 s). Each iteration creates the VM,
+    maps a page, enters three times with a `sched_yield()` between, and
+    destroys it. `sudo dmesg | grep -c hvf:` was 51 before and after (load and
+    unload lines only). `zprint` sizes for `vm.pages`, `kalloc.64`,
+    `kalloc.128`, `kalloc.4096`, `kalloc.8192` and `kalloc.large` were
+    identical before and after; `kalloc.256` went from 860K to 864K after the
+    first pass and stayed there.
+  - `hvf_probe --dump` from that guest is saved as
+    `probe/dumps/fusion-8.5.10-guest-10.9.5.txt`: the five capability values
+    as the kext reports them and every VMCS field the probe writes, read from
+    a fresh vcpu. It is one side of the oracle diff.
+  - UNVERIFIED on real hardware. Nested VT-x is emulated by Fusion, which may
+    accept host state a real CPU rejects, and the guest has 2 CPUs where the
+    MacPro has 12. No `HVF_VMX_IMPL=real` kext has been loaded on the host.
+  - UNVERIFIED: behaviour of a caller whose FS or GS selector carries RPL or
+    TI bits (the kext refuses such a caller; the 64-bit probe was never
+    refused), a host NMI arriving while the guest runs, and `vmx86` holding a
+    current VMCS on the same CPU at the time of entry.
 - **How tightly `mavericks-docker` wires in Fusion's device/network model** vs.
   treating the runner as swappable — decides whether a QEMU-hvf swap is a small
   `components/` change or a deeper run-path rework. **STILL OPEN — attempted, not

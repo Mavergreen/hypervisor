@@ -3,20 +3,69 @@
 #include <Hypervisor/hv_vmx.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sched.h>
 
 static int failures = 0;
+static int quiet = 0;       /* repeat runs print failures only */
 #define CHECK(cond, msg) do { \
-    if (cond) { printf("PASS: %s\n", msg); } \
+    if (cond) { if (!quiet) printf("PASS: %s\n", msg); } \
     else { printf("FAIL: %s\n", msg); failures++; } \
 } while (0)
 #define OK(expr) ((expr) == HV_SUCCESS)
 
-int main(void) {
+/* Real-mode segments: selector, base, limit, access rights. */
+static const struct { uint32_t sel, base, lim, ar; uint32_t arval; } seg[] = {
+    {0x802, 0x6808, 0x4802, 0x4816, 0x9b},   /* CS */
+    {0x800, 0x6806, 0x4800, 0x4814, 0x93},   /* ES */
+    {0x804, 0x680a, 0x4804, 0x4818, 0x93},   /* SS */
+    {0x806, 0x680c, 0x4806, 0x481a, 0x93},   /* DS */
+    {0x808, 0x680e, 0x4808, 0x481c, 0x93},   /* FS */
+    {0x80a, 0x6810, 0x480a, 0x481e, 0x93},   /* GS */
+    {0x80c, 0x6812, 0x480c, 0x4820, 0x10000},/* LDTR: unusable */
+    {0x80e, 0x6814, 0x480e, 0x4822, 0x83},   /* TR: busy 16-bit TSS */
+};
+
+/* Every other VMCS field the probe writes, for --dump. */
+static const uint32_t dump_fields[] = {
+    0x4000, 0x4002, 0x401e, 0x4012, 0x400c, 0x4004, 0x6000, 0x6004, 0x6002, 0x6006,
+    0x6816, 0x4810, 0x6818, 0x4812, 0x6800, 0x6802, 0x6804, 0x681a, 0x4824, 0x4826,
+    0x4016, 0x6822, 0x6824, 0x6826, 0x2802, 0x681c, 0x681e, 0x6820,
+};
+
+static void dump_field(hv_vcpuid_t vcpu, uint32_t field) {
+    uint64_t v = 0;
+    if (OK(hv_vmx_vcpu_read_vmcs(vcpu, field, &v)))
+        printf("vmcs %#06x = %#llx\n", field, (unsigned long long)v);
+    else
+        printf("vmcs %#06x unreadable\n", field);
+}
+
+/* The state a fresh vcpu starts with, before the probe writes anything. */
+static void dump_initial(hv_vcpuid_t vcpu) {
+    static const char *capname[] = {"PINBASED", "PROCBASED", "PROCBASED2", "ENTRY", "EXIT"};
+    for (int c = 0; c < 5; c++) {
+        uint64_t v = 0;
+        if (OK(hv_vmx_read_capability((hv_vmx_capability_t)c, &v)))
+            printf("cap %s = %#018llx\n", capname[c], (unsigned long long)v);
+        else
+            printf("cap %s unreadable\n", capname[c]);
+    }
+    for (unsigned i = 0; i < sizeof dump_fields / sizeof dump_fields[0]; i++)
+        dump_field(vcpu, dump_fields[i]);
+    for (unsigned i = 0; i < sizeof seg / sizeof seg[0]; i++) {
+        dump_field(vcpu, seg[i].sel); dump_field(vcpu, seg[i].base);
+        dump_field(vcpu, seg[i].lim); dump_field(vcpu, seg[i].ar);
+    }
+}
+
+static void run_once(int dump) {
     hv_vcpuid_t vcpu = 0;
     uint64_t v = 0;
 
     CHECK(OK(hv_vm_create(HV_VM_DEFAULT)), "hv_vm_create");
     CHECK(OK(hv_vcpu_create(&vcpu, HV_VCPU_DEFAULT)), "hv_vcpu_create");
+    if (dump) dump_initial(vcpu);
 
     /* GPR round-trip */
     CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RAX, 0xdeadbeefcafef00dull)),
@@ -89,17 +138,6 @@ int main(void) {
     W(0x6000, 0x60000000); W(0x6004, 0x60000000);          /* CR0 mask, shadow */
     W(0x6002, 0);          W(0x6006, 0);                   /* CR4 mask, shadow */
 
-    /* Real-mode segments: selector, base, limit, access rights. */
-    static const struct { uint32_t sel, base, lim, ar; uint32_t arval; } seg[] = {
-        {0x802, 0x6808, 0x4802, 0x4816, 0x9b},   /* CS */
-        {0x800, 0x6806, 0x4800, 0x4814, 0x93},   /* ES */
-        {0x804, 0x680a, 0x4804, 0x4818, 0x93},   /* SS */
-        {0x806, 0x680c, 0x4806, 0x481a, 0x93},   /* DS */
-        {0x808, 0x680e, 0x4808, 0x481c, 0x93},   /* FS */
-        {0x80a, 0x6810, 0x480a, 0x481e, 0x93},   /* GS */
-        {0x80c, 0x6812, 0x480c, 0x4820, 0x10000},/* LDTR: unusable */
-        {0x80e, 0x6814, 0x480e, 0x4822, 0x83},   /* TR: busy 16-bit TSS */
-    };
     for (unsigned i = 0; i < sizeof seg / sizeof seg[0]; i++) {
         W(seg[i].sel, 0); W(seg[i].base, 0);
         W(seg[i].lim, seg[i].arval == 0x10000 ? 0 : 0xffff);
@@ -140,6 +178,8 @@ int main(void) {
     CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_RBX, &rbx)) && rbx == 0x1122334455667788ull,
           "RBX survived entry and exit");
 
+    /* Let the thread move to another CPU between entries. */
+    sched_yield();
     /* Do what a VMM does: skip the instruction and re-enter. */
     CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RIP, rip + len)), "advance RIP");
     RUN_TO_GUEST_EXIT();
@@ -160,7 +200,25 @@ int main(void) {
 
     CHECK(OK(hv_vcpu_destroy(vcpu)), "hv_vcpu_destroy");
     CHECK(OK(hv_vm_destroy()), "hv_vm_destroy");
+    free(guest_page);
+}
 
-    if (failures) printf("\n%d FAILURE(S)\n", failures); else printf("\nALL PASS\n");
+/* hvf_probe [--dump] [N]: run the whole create, run, destroy sequence N times
+   (default 1), stopping at the first failure. */
+int main(int argc, char **argv) {
+    int dump = 0;
+    long n = 1, done = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--dump")) dump = 1;
+        else n = strtol(argv[i], NULL, 10);
+    }
+    if (n < 1) { fprintf(stderr, "usage: hvf_probe [--dump] [N]\n"); return 2; }
+    for (done = 0; done < n && !failures; done++) {
+        quiet = done > 0;
+        run_once(dump && done == 0);
+    }
+    if (failures) printf("\n%d FAILURE(S) in iteration %ld of %ld\n", failures, done, n);
+    else if (n > 1) printf("\nALL PASS (%ld iterations)\n", n);
+    else printf("\nALL PASS\n");
     return failures ? 1 : 0;
 }
