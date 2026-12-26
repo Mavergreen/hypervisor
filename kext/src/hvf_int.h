@@ -1,0 +1,149 @@
+#ifndef HVF_INT_H
+#define HVF_INT_H
+/* Shared by the files that make up the real VMX core. Nothing outside the
+   kext includes this. */
+#include "hvf_vmx.h"
+#include "hvf_ioctl.h"
+#include "hvf_ept.h"
+#include <libkern/libkern.h>
+#include <sys/malloc.h>
+#include <string.h>
+#include <i386/vmx.h>
+#include <i386/machine_routines.h>
+#include "hvf_mem.h"
+#define HVF_MAX_VCPU 4
+#define HVF_MAX_PINS 16
+/* Indices into Apple's hv_x86_reg_t (shim hv.h). RIP, RFLAGS and RSP live in
+   the VMCS; RAX..R15 live in the shadow array, which is indexed the same way. */
+#define REG_RIP    0
+#define REG_RFLAGS 1
+#define REG_RAX    2
+#define REG_RSP    8
+#define REG_R15    17
+#define REG_CR2    38
+#define HVF_NGPR   (REG_R15 + 1)
+
+#define VMCS_PIN_CTLS      0x4000
+#define VMCS_PROC_CTLS     0x4002
+#define VMCS_EXIT_CTLS     0x400c
+#define VMCS_ENTRY_CTLS    0x4012
+#define VMCS_PROC2_CTLS    0x401e
+#define VMCS_GUEST_EFER    0x2806
+#define VMCS_EXC_BITMAP    0x4004
+#define VMCS_ACTIVITY      0x4826
+/* #DB (1) and #AC (17) are always intercepted: delivered to a guest that
+   keeps re-raising them, they loop inside the CPU with no instruction
+   boundary, so no interrupt could ever force an exit. */
+#define EXC_BITMAP_FORCED  ((1u << 1) | (1u << 17))
+#define VMCS_GUEST_RSP    0x681c
+#define VMCS_GUEST_RIP    0x681e
+#define VMCS_GUEST_RFLAGS 0x6820
+
+#define MSR_VMX_BASIC          0x480
+#define MSR_VMX_PINBASED       0x481
+#define MSR_VMX_PROCBASED      0x482
+#define MSR_VMX_EXIT           0x483
+#define MSR_VMX_ENTRY          0x484
+#define MSR_VMX_PROCBASED2     0x48b
+#define MSR_VMX_EPT_VPID_CAP   0x48c
+#define MSR_VMX_TRUE_PINBASED  0x48d
+#define MSR_VMX_TRUE_PROCBASED 0x48e
+#define MSR_VMX_TRUE_EXIT      0x48f
+#define MSR_VMX_TRUE_ENTRY     0x490
+#define MSR_SYSENTER_CS        0x174
+#define MSR_SYSENTER_ESP       0x175
+#define MSR_SYSENTER_EIP       0x176
+#define MSR_DEBUGCTL           0x1d9
+#define MSR_EFER               0xc0000080
+#define MSR_STAR               0xc0000081
+#define MSR_LSTAR              0xc0000082
+#define MSR_FS_BASE            0xc0000100
+#define MSR_GS_BASE            0xc0000101
+#define MSR_KERNEL_GS_BASE     0xc0000102
+
+struct hvf_vcpu {
+    int             used;
+    struct hvf_page vmcs;
+    uint64_t        gpr[HVF_NGPR];
+    uint64_t        cr2;            /* not a VMCS field: carried by hand */
+    /* Valid between vmcs_enter and vmcs_leave. */
+    boolean_t       saved_intr;
+    uint64_t        prev_vmcs;
+};
+
+struct hvf_vm {
+    struct hvf_vcpu vcpu[HVF_MAX_VCPU];
+    struct hvf_ept  ept;
+    struct hvf_pin  pin[HVF_MAX_PINS];   /* guest memory, wired while mapped */
+    uint64_t        pin_gpa[HVF_MAX_PINS], pin_size[HVF_MAX_PINS];
+    int             npins;
+};
+
+static inline uint64_t hvf_rdmsr(uint32_t msr) {
+    uint32_t lo, hi;
+    __asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+static inline void hvf_wrmsr(uint32_t msr, uint64_t val) {
+    __asm__ __volatile__("wrmsr" : : "c"(msr), "a"((uint32_t)val), "d"((uint32_t)(val >> 32)));
+}
+
+/* VMX instructions. Each returns non-zero on VMfail (CF or ZF set). */
+static inline int vmx_vmptrld(uint64_t pa) {
+    uint8_t fail;
+    __asm__ __volatile__("vmptrld %1; setna %0" : "=q"(fail) : "m"(pa) : "cc", "memory");
+    return fail;
+}
+static inline int vmx_vmclear(uint64_t pa) {
+    uint8_t fail;
+    __asm__ __volatile__("vmclear %1; setna %0" : "=q"(fail) : "m"(pa) : "cc", "memory");
+    return fail;
+}
+static inline uint64_t vmx_vmptrst(void) {
+    uint64_t pa = ~0ull;
+    __asm__ __volatile__("vmptrst %0" : "=m"(pa) : : "cc", "memory");
+    return pa;
+}
+static inline int vmx_vmread(uint64_t field, uint64_t *val) {
+    uint8_t fail; uint64_t v = 0;
+    __asm__ __volatile__("vmread %2, %1; setna %0"
+                         : "=&q"(fail), "+r"(v) : "r"(field) : "cc");
+    *val = v;
+    return fail;
+}
+static inline int vmx_vmwrite(uint64_t field, uint64_t val) {
+    uint8_t fail;
+    __asm__ __volatile__("vmwrite %1, %2; setna %0"
+                         : "=&q"(fail) : "r"(val), "r"(field) : "cc");
+    return fail;
+}
+
+/* type 1 flushes mappings made with one EPTP, type 2 with all of them. */
+static inline int vmx_invept(uint64_t type, uint64_t eptp) {
+    struct { uint64_t eptp, zero; } desc = { eptp, 0 };
+    uint8_t fail;
+    __asm__ __volatile__("invept %1, %2; setna %0"
+                         : "=&q"(fail) : "m"(desc), "r"(type) : "cc", "memory");
+    return fail;
+}
+
+
+static inline struct hvf_vcpu *hvf_vcpu_get(struct hvf_vm *vm, uint32_t vcpu) {
+    if (!vm || vcpu >= HVF_MAX_VCPU || !vm->vcpu[vcpu].used) return NULL;
+    return &vm->vcpu[vcpu];
+}
+
+/* hvf_vmx.c */
+int  hvf_vmcs_enter(struct hvf_vcpu *v);
+void hvf_vmcs_leave(struct hvf_vcpu *v);
+
+/* hvf_ctl.c */
+int  hvf_field_is_kext_owned(uint32_t field);
+/* Limits for one control field. 0: ok. 1: the CPU lacks a control the host's
+   safety needs. -1: field is not a control field (must1/may1 untouched). */
+int  hvf_ctl_limits(uint32_t field, uint32_t *must1, uint32_t *may1);
+int  hvf_ctl_apply_all(void);      /* caller has the VMCS loaded */
+int  hvf_ctl_has_efer(void);
+
+#endif

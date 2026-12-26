@@ -1,0 +1,57 @@
+#ifndef PROBE_HARNESS_H
+#define PROBE_HARNESS_H
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+#include <Hypervisor/hv.h>
+#include <Hypervisor/hv_vmx.h>
+#include "hvf_private.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern int failures;
+extern int oracle;   /* --oracle: Apple's framework; skip checks of our kext's own limits */
+extern int mock;     /* the kext is the Phase 1 mock: only the call protocol is real */
+extern int quiet;    /* repeat runs print failures only */
+
+#define CHECK(cond, msg) do { \
+    if (cond) { if (!quiet) printf("PASS: %s\n", msg); } \
+    else { printf("FAIL: %s\n", msg); failures++; } \
+} while (0)
+#define OK(expr) ((expr) == HV_SUCCESS)
+
+#define RWX (HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)
+
+/* A guest program assembled into the probe from probe/guest/NAME.s. */
+#define GUEST(name) extern const unsigned char guest_##name##_start[], guest_##name##_end[]
+void guest_load(void *page, const void *start, const void *end);
+
+/* VMWRITE that counts a failure and names the field. Silent on success. */
+void vmw(hv_vcpuid_t vcpu, uint32_t field, uint64_t val);
+uint32_t cap2ctrl(uint64_t cap, uint32_t want);
+
+/* Complete guest state for a vcpu, written through the VMCS. RIP, RSP and the
+   general registers are the caller's. */
+void guest_state_real(hv_vcpuid_t vcpu);      /* 16-bit real mode */
+void guest_state_prot32(hv_vcpuid_t vcpu);    /* flat 32-bit protected mode, paging off */
+
+/* Runs until an exit that is not a host interrupt. Returns the exit reason
+   field, or ~0 if the run call itself failed. */
+uint64_t run_to_exit(hv_vcpuid_t vcpu);
+
+/* One VM with one vcpu and one page of guest memory mapped RWX at gpa. */
+struct testvm { hv_vcpuid_t vcpu; void *page; uint64_t gpa; int ok; };
+int  testvm_open(struct testvm *t, uint64_t gpa);
+void testvm_close(struct testvm *t);
+
+/* Segment register field encodings, for state setup and --dump. */
+struct segfields { uint32_t sel, base, lim, ar; };
+extern const struct segfields seg_fields[8];  /* CS ES SS DS FS GS LDTR TR */
+
+/* Tests. */
+void t_skeleton(int dump);
+void t_prot32(void);
+
+#endif
