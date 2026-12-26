@@ -64,6 +64,8 @@ void t_long(void) {
         CHECK(OK(hv_vcpu_write_msr(vcpu, msrs[i].msr, msrs[i].val))
               && OK(hv_vcpu_read_msr(vcpu, msrs[i].msr, &v)) && v == msrs[i].val, msg);
     }
+    CHECK(OK(hv_vcpu_write_msr(vcpu, MSR_EFER, 0x100)) && OK(hv_vcpu_read_msr(vcpu, MSR_EFER, &v))
+          && v == 0x100, "long: EFER.LME can be set before long mode is active");
     CHECK(OK(hv_vcpu_write_msr(vcpu, 0x10, 1ull << 40)) && OK(hv_vcpu_read_msr(vcpu, 0x10, &tsc))
           && tsc >= (1ull << 40) && tsc < (1ull << 40) + (1ull << 36),
           "long: the guest's TSC counts on from what was written");
@@ -74,10 +76,9 @@ void t_long(void) {
             { MSR_KGSBASE, NONCANON, "a non-canonical KERNEL_GS_BASE" },
             { MSR_FSBASE, NONCANON, "a non-canonical FS base" }, { MSR_GSBASE, NONCANON, "a non-canonical GS base" },
             { 0x175, NONCANON, "a non-canonical SYSENTER_ESP" }, { 0x176, NONCANON, "a non-canonical SYSENTER_EIP" },
-            { MSR_FMASK, 1ull << 32, "FMASK above 32 bits" }, { MSR_STAR, 1, "STAR with reserved bits" },
-            { MSR_TSC_AUX, 1ull << 32, "TSC_AUX above 32 bits" },
+            { MSR_FMASK, 1ull << 32, "FMASK above 32 bits" }, { MSR_TSC_AUX, 1ull << 32, "TSC_AUX above 32 bits" },
             { MSR_EFER, 0x501 | (1 << 12), "EFER with an unknown bit" },
-            { MSR_EFER, 0x100, "EFER with LME but not LMA" },
+            { MSR_EFER, 0x400, "EFER with LMA but not LME" },
             { 0x1b, 0, "an MSR that is not kept (APIC base)" },
         };
         for (unsigned i = 0; i < sizeof refuse / sizeof refuse[0]; i++) {
@@ -126,6 +127,26 @@ void t_long(void) {
     CHECK(OK(hv_vcpu_enable_native_msr(vcpu, MSR_LSTAR, 0)), "long: take LSTAR back");
     hv_vcpu_write_register(vcpu, HV_X86_RCX, MSR_LSTAR);
     CHECK(run_at(vcpu, CODE + 0x50) == 31, "long: and RDMSR exits again");
+
+    /* STAR's low half is reserved on Intel CPUs, but a CPU that takes it from
+       the guest has to be given it back, and the client may set it too. */
+    if (!oracle) {
+        uint64_t reason, star = (0x0008ull << 32) | 0x12345678;
+        CHECK(OK(hv_vcpu_enable_native_msr(vcpu, MSR_STAR, 1)), "long: hand STAR to the guest");
+        hv_vcpu_write_register(vcpu, HV_X86_RCX, MSR_STAR);
+        hv_vcpu_write_register(vcpu, HV_X86_RAX, star & 0xffffffff);
+        hv_vcpu_write_register(vcpu, HV_X86_RDX, star >> 32);
+        reason = run_at(vcpu, CODE + 0x70);
+        if (!quiet) printf("measured: guest WRMSR of STAR with low bits set: exit reason %llu (%s)\n",
+                           (unsigned long long)reason, reason == 12 ? "accepted" : "faulted");
+        if (reason == 12) {
+            CHECK(OK(hv_vcpu_read_msr(vcpu, MSR_STAR, &v)) && v == star,
+                  "long: the client reads the STAR the guest wrote, low half included");
+            CHECK(OK(hv_vcpu_write_msr(vcpu, MSR_STAR, star + 1)) && OK(hv_vcpu_read_msr(vcpu, MSR_STAR, &v))
+                  && v == star + 1, "long: a STAR the guest could set, the client can set too");
+            CHECK(run_at(vcpu, CODE) == 12, "long: and the vcpu enters again with it loaded");
+        }
+    }
 
     /* Measurement, not a requirement: does the CPU take a non-canonical DR0? */
     if (!quiet) {

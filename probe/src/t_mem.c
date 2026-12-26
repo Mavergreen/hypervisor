@@ -1,6 +1,8 @@
 #include "harness.h"
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -25,12 +27,13 @@ static uint64_t touch(struct testvm *t, uint64_t gpa, int write, uint32_t val, u
     return reason;
 }
 
-struct unmapper { useconds_t delay; uint64_t gpa; volatile uint64_t at; volatile hv_return_t ret; };
+struct unmapper { useconds_t delay; uint64_t gpa; int protect; volatile uint64_t at; volatile hv_return_t ret; };
 static void *unmapper_main(void *arg) {
     struct unmapper *u = arg;
     usleep(u->delay);
     u->at = mach_absolute_time();
-    u->ret = hv_vm_unmap(u->gpa, 0x1000);
+    u->ret = u->protect ? hv_vm_protect(u->gpa, 0x1000, HV_MEMORY_READ | HV_MEMORY_EXEC)
+                        : hv_vm_unmap(u->gpa, 0x1000);
     return NULL;
 }
 
@@ -107,12 +110,29 @@ void t_mem(void) {
               "mem: protect and unmap refuse addresses past 48 bits");
     }
 
+    /* After a fork, the guest and this process must still see the same
+       memory, whichever of them writes, for all the child's life. */
+    AT(0x3000) = 0x6000; AT(SIZE / 2 + 0x3000) = 0x6100;
+    pid_t child = fork();
+    if (child == 0) for (;;) pause();
+    CHECK(child > 0, "mem: fork with guest memory mapped");
+    AT(0x3000) = 0x6001; AT(SIZE / 2 + 0x3000) = 0x6101;
+    CHECK(touch(&t, BASE + 0x3000, 1, 0x6002, &seen) == 12 && seen == 0x6001,
+          "mem: after a fork the guest sees what this process writes");
+    CHECK(AT(0x3000) == 0x6002, "mem: and this process sees what the guest writes");
+    CHECK(touch(&t, BASE + SIZE / 2 + 0x3000, 1, 0x6102, &seen) == 12 && seen == 0x6101
+          && AT(SIZE / 2 + 0x3000) == 0x6102, "mem: the same in the middle of the range");
+    if (child > 0) { kill(child, SIGKILL); waitpid(child, NULL, 0); }
+
     /* Unmap under a running vcpu: it must be out of the guest before the
        page is let go, and its next access must fault. */
     guest_load(t.page, guest_touchloop_start, guest_touchloop_end);
+    for (int protect = 1; protect >= 0; protect--) {
+    const char *what = protect ? "protect" : "unmap";
+    uint64_t gpa = BASE + (protect ? 0x4000 : 0x2000);
     hv_vcpu_write_register(t.vcpu, HV_X86_RIP, CODE);
-    hv_vcpu_write_register(t.vcpu, HV_X86_RSI, BASE + 0x2000);
-    struct unmapper u = { .delay = quiet ? 2000 : 50000, .gpa = BASE + 0x2000 };
+    hv_vcpu_write_register(t.vcpu, HV_X86_RSI, gpa);
+    struct unmapper u = { .delay = quiet ? 2000 : 50000, .gpa = gpa, .protect = protect };
     pthread_t th;
     if (pthread_create(&th, NULL, unmapper_main, &u)) { CHECK(0, "mem: thread"); return; }
     uint64_t reason = 0;
@@ -120,12 +140,13 @@ void t_mem(void) {
     double ms = u.at ? ms_since(u.at) : -1;
     pthread_join(th, NULL);
     hv_vmx_vcpu_read_vmcs(t.vcpu, 0x4402, &reason);
-    CHECK(OK(r) && OK(u.ret) && (reason & 0x8000ffff) == 48,
-          "mem: unmap under a running vcpu ends its run with an EPT violation");
+    snprintf(msg, sizeof msg, "mem: %s under a running vcpu ends its run with an EPT violation", what);
+    CHECK(OK(r) && OK(u.ret) && (reason & 0x8000ffff) == 48, msg);
     double limit = PROMPT(200);
     CHECK(ms >= 0 && ms < limit, "mem: within 200 ms (2 s in a soak)");
     if (!(ms >= 0 && ms < limit)) printf("  it took %.3f ms\n", ms);
-    if (!quiet) printf("unmap under a running vcpu: the run returned %.3f ms after the call started\n", ms);
+    if (!quiet) printf("%s under a running vcpu: the run returned %.3f ms after the call started\n", what, ms);
+    }
 
     testvm_close(&t);
     munmap(buf, SIZE);

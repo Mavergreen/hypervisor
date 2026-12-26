@@ -16,7 +16,8 @@ static hv_return_t ensure_open(void) {
     if (g_fd >= 0) return HV_SUCCESS;
     /* Not inherited across exec; the kext allows one open at a time. */
     g_fd = open("/dev/hvf", O_RDWR | O_CLOEXEC);
-    return (g_fd >= 0) ? HV_SUCCESS : HV_NO_DEVICE;
+    if (g_fd >= 0) return HV_SUCCESS;
+    return errno == EBUSY ? HV_BUSY : HV_NO_DEVICE;
 }
 
 static hv_return_t do_ioctl(unsigned long req, void *arg) {

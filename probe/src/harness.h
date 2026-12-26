@@ -20,6 +20,7 @@ extern int quiet;    /* repeat runs print failures only */
    spinning thread in the dev guest was seen to lose the CPU for 331 ms (two
    `yes` and an awk beside it). */
 extern int soak;
+extern const char *probe_path;  /* this program, for tests that need a second process */
 #define PROMPT(ms) (soak ? 2000 : (ms))
 
 double ms_since(uint64_t t0);    /* t0 from mach_absolute_time() */
@@ -73,5 +74,6 @@ void t_long(void);
 void t_fpu(void);
 void t_irq(void);
 int  spin_forever(void);
+int  bad_entries(long n);
 
 #endif

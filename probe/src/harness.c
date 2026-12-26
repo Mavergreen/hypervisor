@@ -2,6 +2,7 @@
 #include <mach/mach_time.h>
 
 int failures = 0, oracle = 0, mock = 0, quiet = 0, soak = 0;
+const char *probe_path;
 
 const struct segfields seg_fields[8] = {
     {0x802, 0x6808, 0x4802, 0x4816},   /* CS */

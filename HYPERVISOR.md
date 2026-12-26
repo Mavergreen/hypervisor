@@ -567,6 +567,10 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     the CPU for up to 330.7 ms under that load, and 230.1 ms without it.
   - Restores seen to matter, by leaving each out: DR0, KERNEL_GS base, LSTAR,
     extended state and CR0.TS each made the kext's own check fire.
+  - After a `fork()` with guest memory mapped, client and guest still see each
+    other's writes while the child lives (probe, `mem: after a fork ...`).
+  - A client whose entries all fail logs at most one line a second: 500 failed
+    entries logged 364 lines before, 1 now (`tests/log-flood.sh`).
   - Neither VM entry nor VM exit changes CR0.CD and NW, so a guest could turn
     the host's caches off: with the client's CR0 mask at 0, `host CR0 was
     0x80010033 before VM entry and 0xc0010033 after`. The kext now owns both
@@ -574,7 +578,8 @@ Decided 2026-12-25; see the measurements under "reference implementations".
 - **OPEN: what only metal check 1 can answer.** All UNVERIFIED; everything
   above ran on Fusion's emulated VT-x, which may accept what a CPU rejects.
   - Every host-state restore on a real CPU: DR0-DR3, DR6, DR7, STAR, LSTAR,
-    CSTAR, FMASK, KERNEL_GS base, TSC_AUX, XCR0, extended state, CR0.TS, CR0.CD.
+    CSTAR, FMASK, KERNEL_GS base, TSC_AUX, XCR0, extended state, CR0.TS, CR0.CD,
+    CR8.
   - Loading a non-canonical DR0-DR3. Under Fusion a guest's `mov` of 1<<63 to
     DR0 did not fault, nor did the kext's own reload of it. If a real CPU
     faults there, the host panics. Try the guest's `mov` first.
@@ -584,9 +589,10 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   - The size of the host's XSAVE area against the 4096 bytes the kext allows.
   - Running beside `vmx86` while Fusion has a VM up.
   - A host NMI or machine check that arrives while the guest runs.
-  - A guest's WRMSR of STAR with any of bits 31:0 set, with STAR handed to the
-    guest. The kext refuses such a value from the client but reloads one the
-    guest wrote.
+  - Loading a STAR with any of bits 31:0 set, which Intel calls reserved.
+    Under Fusion a guest's WRMSR of one was accepted, and so was the kext's
+    reload; the client may set one too. As with DR0, a fault in the kext would
+    be a host panic, so try the guest's WRMSR first.
 - **How tightly `mavericks-docker` wires in Fusion's device/network model** vs.
   treating the runner as swappable — decides whether a QEMU-hvf swap is a small
   `components/` change or a deeper run-path rework. **STILL OPEN — attempted, not

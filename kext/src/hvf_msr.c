@@ -44,12 +44,17 @@ static int msr_value_ok(uint32_t msr, uint64_t v) {
     case MSR_LSTAR: case MSR_CSTAR: case MSR_KERNEL_GS_BASE:
     case MSR_FS_BASE: case MSR_GS_BASE: case MSR_SYSENTER_ESP: case MSR_SYSENTER_EIP:
         return canonical(v);
-    case MSR_STAR:          /* the low half is reserved on Intel CPUs */
-        return !(v & 0xffffffffull);
+    case MSR_STAR:
+        /* The low half is reserved on Intel CPUs, but a guest's WRMSR of
+           bits there was accepted (measured under Fusion), and so was the
+           kext's reload of them. */
+        return 1;
     case MSR_FMASK: case MSR_TSC_AUX: case MSR_SYSENTER_CS:
         return !(v >> 32);
-    case MSR_EFER:          /* SCE, LME, LMA, NXE; long mode active iff enabled */
-        return !(v & ~0xd01ull) && !(v & (1u << 8)) == !(v & (1u << 10));
+    case MSR_EFER:
+        /* SCE, LME, LMA, NXE. LME without LMA is long mode enabled with
+           paging still off; the other way round does not exist. */
+        return !(v & ~0xd01ull) && ((v & (1u << 8)) || !(v & (1u << 10)));
     default:
         return 1;
     }

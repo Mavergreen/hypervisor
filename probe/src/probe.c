@@ -36,8 +36,13 @@ static int rawcaps(void) {
 int main(int argc, char **argv) {
     int dump = 0, spin = 0;
     long n = 1, done = 0;
+    probe_path = argv[0];
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--rawcaps")) return rawcaps();
+        /* For t_skeleton: another process has the device open. */
+        else if (!strcmp(argv[i], "--expect-busy")) return hv_vm_create(HV_VM_DEFAULT) == HV_BUSY ? 0 : 1;
+        else if (!strcmp(argv[i], "--bad-entries") && i + 1 < argc)
+            return bad_entries(strtol(argv[i + 1], NULL, 10));
         else if (!strcmp(argv[i], "--dump")) dump = 1;
         else if (!strcmp(argv[i], "--spin")) spin = 1;
         else if (!strcmp(argv[i], "--oracle")) oracle = 1;

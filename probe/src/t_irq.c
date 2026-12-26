@@ -91,6 +91,25 @@ static void t_tpr(void) {
     munmap(mem, 0x10000);
 }
 
+/* For tests/log-flood.sh: n entries that the CPU refuses, because the TPR
+   threshold is above the TPR. */
+int bad_entries(long n) {
+    struct testvm t;
+    uint64_t cap = 0;
+    long refused = 0;
+    if (!testvm_open(&t, 0x1000)) { printf("no VM\n"); return 1; }
+    guest_state_real(t.vcpu);
+    hv_vcpu_write_register(t.vcpu, HV_X86_RIP, 0x1000);
+    hv_vmx_read_capability(HV_VMX_CAP_PROCBASED, &cap);
+    vmw(t.vcpu, PROC_CTLS, cap2ctrl(cap, (1u << 7) | (1u << 31) | TPR_SHADOW));
+    vmw(t.vcpu, 0x401c, 8);
+    hv_vcpu_write_register(t.vcpu, HV_X86_TPR, 0);
+    for (long i = 0; i < n; i++) refused += !OK(hv_vcpu_run(t.vcpu));
+    testvm_close(&t);
+    printf("%ld of %ld entries refused\n", refused, n);
+    return refused == n ? 0 : 1;
+}
+
 void t_irq(void) {
     t_inject();
     t_tpr();

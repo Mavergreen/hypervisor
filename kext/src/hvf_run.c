@@ -9,6 +9,8 @@ struct hvf_dtr { uint16_t limit; uint64_t base; } __attribute__((packed));
 RD_CR(0) RD_CR(2) RD_CR(3) RD_CR(4)
 static inline void wr_cr2(uint64_t v) { __asm__ __volatile__("mov %0, %%cr2" : : "r"(v)); }
 static inline void wr_cr0(uint64_t v) { __asm__ __volatile__("mov %0, %%cr0" : : "r"(v)); }
+static inline uint64_t rd_cr8(void) { uint64_t v; __asm__ __volatile__("mov %%cr8, %0" : "=r"(v)); return v; }
+static inline void wr_cr8(uint64_t v) { __asm__ __volatile__("mov %0, %%cr8" : : "r"(v)); }
 #define RW_DR(n) static inline uint64_t rd_dr##n(void) { \
     uint64_t v; __asm__ __volatile__("mov %%dr" #n ", %0" : "=r"(v)); return v; } \
 static inline void wr_dr##n(uint64_t v) { __asm__ __volatile__("mov %0, %%dr" #n : : "r"(v)); }
@@ -154,14 +156,15 @@ static int host_state_write(void) {
 static const char *const host_item_name[] = {
     "GDTR base", "GDTR limit", "IDTR base", "IDTR limit", "LDTR", "TR",
     "CS", "SS", "DS", "ES", "FS", "GS", "CR0", "CR2", "CR3", "CR4",
-    "DR0", "DR1", "DR2", "DR3", "DR6", "DR7", "XCR0",
+    "DR0", "DR1", "DR2", "DR3", "DR6", "DR7", "XCR0", "CR8",
     "EFER", "FS base", "GS base", "KERNEL_GS base",
     "SYSENTER_CS", "SYSENTER_ESP", "SYSENTER_EIP", "STAR", "LSTAR", "CSTAR",
     "FMASK", "TSC_AUX", "DEBUGCTL",
 };
 /* The items from "EFER" on are MSRs, in this order. */
-#define HVF_HOST_FIRST_MSR 23
+#define HVF_HOST_FIRST_MSR 24
 #define HVF_HOST_CR0 12
+#define HVF_HOST_CR8 23
 static const uint32_t host_item_msr[] = {
     MSR_EFER, MSR_FS_BASE, MSR_GS_BASE, MSR_KERNEL_GS_BASE,
     MSR_SYSENTER_CS, MSR_SYSENTER_ESP, MSR_SYSENTER_EIP, MSR_STAR, MSR_LSTAR, MSR_CSTAR,
@@ -185,6 +188,7 @@ static void host_snap_take(struct host_snap *h) {
     *p++ = rd_dr0(); *p++ = rd_dr1(); *p++ = rd_dr2(); *p++ = rd_dr3();
     *p++ = rd_dr6(); *p++ = rd_dr7();
     *p++ = rd_xcr0();
+    *p++ = rd_cr8();
     *p++ = hvf_rdmsr(MSR_EFER);
     *p++ = hvf_rdmsr(MSR_FS_BASE); *p++ = hvf_rdmsr(MSR_GS_BASE);
     *p++ = hvf_rdmsr(MSR_KERNEL_GS_BASE);
@@ -248,6 +252,17 @@ int hvf_synth_read(struct hvf_vcpu *v, uint32_t field, uint64_t *val) {
     }
 }
 
+/* For messages a client can cause at will: true at most once a second, so a
+   client cannot fill the kernel log. Two CPUs that race here may both log. */
+static int log_now(void) {
+    static uint64_t last;
+    uint64_t now = mach_absolute_time(), second;
+    nanoseconds_to_absolutetime(1000000000ull, &second);
+    if (last && now - last < second) return 0;
+    last = now;
+    return 1;
+}
+
 /* One VM entry and its exit. entered: entries this run has already made.
    Returns 0 with *kicked set and no entry made if a kick was waiting. */
 static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
@@ -268,7 +283,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
        That is only right if 0x67 is what the host's TSS descriptor says. */
     tr_limit = seg_desc_limit(rd_tr());
     if (tr_limit != 0x67) {
-        printf("hvf: refusing entry, host TSS limit is %#x, not 0x67\n", tr_limit);
+        if (log_now()) printf("hvf: refusing entry, host TSS limit is %#x, not 0x67\n", tr_limit);
         return 1;
     }
     eptp = hvf_ept_pointer(&vm->ept);
@@ -302,7 +317,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
        was loaded from has since changed. */
     if ((fs & 7) || (gs & 7) || (ds & 4) || (es & 4)) {
         hvf_vmcs_leave(v);
-        printf("hvf: refusing entry with ds=%#x es=%#x fs=%#x gs=%#x\n", ds, es, fs, gs);
+        if (log_now()) printf("hvf: refusing entry with ds=%#x es=%#x fs=%#x gs=%#x\n", ds, es, fs, gs);
         return 1;
     }
 
@@ -332,7 +347,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     bad |= vmx_invept(invept_type, eptp);
     if (bad) {
         hvf_vmcs_leave(v);
-        printf("hvf: entry setup failed\n");
+        if (log_now()) printf("hvf: entry setup failed\n");
         return 1;
     }
 
@@ -396,6 +411,9 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
                CD bit set this CPU would run without caches from here on. */
             if (before.item[HVF_HOST_CR0] != after.item[HVF_HOST_CR0])
                 wr_cr0(before.item[HVF_HOST_CR0]);
+            /* A raised CR8 would keep interrupts from this CPU. */
+            if (before.item[HVF_HOST_CR8] != after.item[HVF_HOST_CR8])
+                wr_cr8(before.item[HVF_HOST_CR8]);
             for (unsigned i = HVF_HOST_FIRST_MSR; i < HVF_NHOST; i++)
                 if (before.item[i] != after.item[i]
                     && (host_item_msr[i - HVF_HOST_FIRST_MSR] != MSR_TSC_AUX || hvf_has_rdtscp()))
@@ -430,7 +448,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     hvf_vmcs_leave(v);
 
     if (fail) {
-        printf("hvf: VMLAUNCH failed, VM-instruction error %llu\n", err);
+        if (log_now()) printf("hvf: VMLAUNCH failed, VM-instruction error %llu\n", err);
         return 1;
     }
     if (fpu_differs) {
