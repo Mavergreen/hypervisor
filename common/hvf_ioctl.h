@@ -11,6 +11,13 @@ struct hvf_reg_args   { uint32_t vcpu; uint32_t reg;   uint64_t value; };
 struct hvf_vmcs_args  { uint32_t vcpu; uint32_t field; uint64_t value; };
 struct hvf_cap_args   { uint32_t field; uint32_t _pad; uint64_t value; };
 struct hvf_run_args   { uint32_t vcpu; uint32_t exit_reason; uint64_t qualification; };
+#ifndef HVF_RAWCAPS_DEFINED
+#define HVF_RAWCAPS_DEFINED
+/* What the CPU itself reports, before the kext's own limits: msr[i] is MSR
+   0x480 + i (0 where the MSR does not exist), then CPUID.1:ECX,
+   CPUID.(7,0):EBX and XCR0 (0 if XSAVE is not enabled). */
+struct hvf_rawcaps { uint64_t msr[18]; uint32_t cpuid1_ecx, cpuid7_ebx; uint64_t xcr0; };
+#endif
 
 #define HVF_IOC_VM_CREATE    _IO('h', 1)
 #define HVF_IOC_VM_DESTROY   _IO('h', 2)
@@ -23,5 +30,6 @@ struct hvf_run_args   { uint32_t vcpu; uint32_t exit_reason; uint64_t qualificat
 #define HVF_IOC_VMCS_WRITE   _IOW('h', 9, struct hvf_vmcs_args)
 #define HVF_IOC_CAP_READ     _IOWR('h', 10, struct hvf_cap_args)
 #define HVF_IOC_VCPU_RUN     _IOWR('h', 11, struct hvf_run_args)
+#define HVF_IOC_RAW_CAPS     _IOR('h', 22, struct hvf_rawcaps)
 
 #endif /* HVF_IOCTL_H */

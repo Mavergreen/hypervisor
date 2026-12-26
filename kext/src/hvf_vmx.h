@@ -21,6 +21,8 @@ int  hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg,   uint64_
 int  hvf_vmx_vmcs_read (struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t *val);
 int  hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t  val);
 int  hvf_vmx_cap_read(uint32_t field, uint64_t *val);
+struct hvf_rawcaps;
+int  hvf_vmx_raw_caps(struct hvf_rawcaps *out);
 int  hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu,
                       uint32_t *exit_reason, uint64_t *qualification);
 

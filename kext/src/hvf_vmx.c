@@ -1,4 +1,5 @@
 #include "hvf_vmx.h"
+#include "hvf_ioctl.h"
 #include "hvf_ept.h"
 #include <libkern/libkern.h>
 #include <sys/malloc.h>
@@ -441,6 +442,37 @@ int hvf_vmx_cap_read(uint32_t field, uint64_t *val) {
         return 0;
     }
     return 1;
+}
+
+/* The capability MSRs as the CPU reports them. An MSR that does not exist
+   faults when read, so each is read only if the SDM says it is there. */
+int hvf_vmx_raw_caps(struct hvf_rawcaps *out) {
+    uint32_t a, b, c, d;
+    uint64_t basic, proc, proc2 = 0;
+    memset(out, 0, sizeof(*out));
+    for (uint32_t i = 0; i <= 0x0a; i++) out->msr[i] = hvf_rdmsr(0x480 + i);
+    basic = out->msr[0];
+    proc = out->msr[2];
+    if (proc >> 63) proc2 = out->msr[0x0b] = hvf_rdmsr(0x48b);
+    /* EPT/VPID capabilities: if either EPT (bit 1) or VPID (bit 5) may be 1. */
+    if ((proc2 >> 32) & ((1u << 1) | (1u << 5))) out->msr[0x0c] = hvf_rdmsr(0x48c);
+    if ((basic >> 55) & 1)
+        for (uint32_t i = 0x0d; i <= 0x10; i++) out->msr[i] = hvf_rdmsr(0x480 + i);
+    /* VM functions: if secondary bit 13 may be 1. */
+    if ((proc2 >> 32) & (1u << 13)) out->msr[0x11] = hvf_rdmsr(0x491);
+    a = 1; c = 0;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    out->cpuid1_ecx = c;
+    if (c & (1u << 27)) {               /* OSXSAVE: XGETBV is usable */
+        uint32_t lo, hi;
+        __asm__ __volatile__("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+        out->xcr0 = ((uint64_t)hi << 32) | lo;
+    }
+    a = 7; c = 0;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    out->cpuid7_ebx = b;
+    (void)d;
+    return 0;
 }
 
 /* ---- VM entry and exit ------------------------------------------------ */

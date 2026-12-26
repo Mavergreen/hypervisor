@@ -1,4 +1,5 @@
 #include "hvf_vmx.h"
+#include "hvf_ioctl.h"
 #include <libkern/libkern.h>
 #include <sys/malloc.h>
 #include <string.h>
@@ -92,6 +93,11 @@ int hvf_vmx_cap_read(uint32_t field, uint64_t *val) {
        can tell mock from hardware. */
     (void)field;
     *val = 0x4d4f434b00000000ull;
+    return 0;
+}
+
+int hvf_vmx_raw_caps(struct hvf_rawcaps *out) {
+    memset(out, 0, sizeof(*out));
     return 0;
 }
 

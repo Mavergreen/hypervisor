@@ -1,6 +1,7 @@
 #include <Hypervisor/hv.h>
 #include <errno.h>
 #include <Hypervisor/hv_vmx.h>
+#include <Hypervisor/hvf_private.h>
 #include "hvf_ioctl.h"
 
 #include <fcntl.h>
@@ -85,6 +86,12 @@ hv_return_t hv_vmx_read_capability(hv_vmx_capability_t field, uint64_t *value) {
     r = do_ioctl(HVF_IOC_CAP_READ, &a);
     if (r == HV_SUCCESS) *value = a.value;
     return r;
+}
+
+hv_return_t hvf_raw_caps(struct hvf_rawcaps *caps) {
+    hv_return_t r = ensure_open();
+    if (r != HV_SUCCESS) return r;
+    return do_ioctl(HVF_IOC_RAW_CAPS, caps);
 }
 
 hv_return_t hv_vcpu_run(hv_vcpuid_t vcpu) {

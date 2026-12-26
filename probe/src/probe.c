@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #include <Hypervisor/hv.h>
 #include <Hypervisor/hv_vmx.h>
+#include <Hypervisor/hvf_private.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -290,13 +291,44 @@ teardown:
     free(guest_page);
 }
 
+/* --rawcaps: what the CPU under the kext offers, for planning. Prints every
+   capability MSR and one have/MISSING line per feature later work needs. */
+static int rawcaps(void) {
+    struct hvf_rawcaps c;
+    if (!hvf_raw_caps) { printf("this framework has no raw capability call\n"); return 1; }
+    if (!OK(hvf_raw_caps(&c))) { printf("hvf_raw_caps failed\n"); return 1; }
+    for (int i = 0; i < 18; i++)
+        printf("raw 0x%x = 0x%016llx\n", 0x480 + i, (unsigned long long)c.msr[i]);
+    printf("raw cpuid1.ecx = 0x%08x\nraw cpuid7.ebx = 0x%08x\nraw xcr0 = 0x%llx\n",
+           c.cpuid1_ecx, c.cpuid7_ebx, (unsigned long long)c.xcr0);
+    int t = (c.msr[0] >> 55) & 1;       /* TRUE control MSRs exist */
+    uint64_t pin = c.msr[t ? 0x0d : 1], proc = c.msr[t ? 0x0e : 2];
+    uint64_t ex = c.msr[t ? 0x0f : 3], en = c.msr[t ? 0x10 : 4];
+    uint64_t proc2 = c.msr[0x0b], ept = c.msr[0x0c];
+    #define HAVE(name, cond) printf("%s %s\n", (cond) ? "have" : "MISSING", name)
+    HAVE("msr-bitmaps", proc >> 60 & 1);
+    HAVE("tpr-shadow", proc >> 53 & 1);
+    HAVE("tsc-offsetting", proc >> 35 & 1);
+    HAVE("preemption-timer", pin >> 38 & 1);
+    HAVE("virtual-nmis", pin >> 37 & 1);
+    HAVE("rdtscp", proc2 >> 35 & 1);
+    HAVE("unrestricted-guest", proc2 >> 39 & 1);
+    HAVE("invept", ept >> 20 & 1);
+    HAVE("ept-exec-only", ept & 1);
+    HAVE("efer-controls", (en >> 47 & 1) && (ex >> 52 & 1) && (ex >> 53 & 1));
+    HAVE("xsave", c.cpuid1_ecx >> 26 & 1);
+    HAVE("avx", c.cpuid1_ecx >> 28 & 1);
+    return 0;
+}
+
 /* hvf_probe [--dump] [--oracle] [N]: run the whole create, run, destroy sequence N times
    (default 1), stopping at the first failure. */
 int main(int argc, char **argv) {
     int dump = 0;
     long n = 1, done = 0;
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--dump")) dump = 1;
+        if (!strcmp(argv[i], "--rawcaps")) return rawcaps();
+        else if (!strcmp(argv[i], "--dump")) dump = 1;
         else if (!strcmp(argv[i], "--oracle")) oracle = 1;
         else n = strtol(argv[i], NULL, 10);
     }

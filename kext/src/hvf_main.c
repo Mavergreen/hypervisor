@@ -94,6 +94,8 @@ static int hvf_ioctl_locked(u_long cmd, caddr_t data, proc_t p) {
         struct hvf_cap_args *a = (struct hvf_cap_args *)data;
         return hvf_vmx_cap_read(a->field, &a->value) ? EINVAL : 0;
     }
+    case HVF_IOC_RAW_CAPS:
+        return hvf_vmx_raw_caps((struct hvf_rawcaps *)data) ? EINVAL : 0;
     case HVF_IOC_VCPU_RUN: {
         struct hvf_run_args *a = (struct hvf_run_args *)data;
         if (!g_vm) return EINVAL;
