@@ -101,6 +101,15 @@ int hvf_vmx_raw_caps(struct hvf_rawcaps *out) {
     return 0;
 }
 
+int hvf_vmx_vm_unmap(struct hvf_vm *vm, uint64_t gpa, uint64_t size) {
+    (void)vm; (void)gpa; (void)size;
+    return 0;
+}
+int hvf_vmx_vm_protect(struct hvf_vm *vm, uint64_t gpa, uint64_t size, uint32_t flags) {
+    (void)vm; (void)gpa; (void)size; (void)flags;
+    return 0;
+}
+
 void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) { (void)vm; (void)vcpu; }
 
 int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,

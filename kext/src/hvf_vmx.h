@@ -15,6 +15,9 @@ int  hvf_vmx_vm_create(struct hvf_vm **vm);
 void hvf_vmx_vm_destroy(struct hvf_vm *vm);
 int  hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
                     uint64_t size, uint32_t flags, task_t task);
+/* Unmapping what was never mapped succeeds. Either may cover part of a range. */
+int  hvf_vmx_vm_unmap(struct hvf_vm *vm, uint64_t gpa, uint64_t size);
+int  hvf_vmx_vm_protect(struct hvf_vm *vm, uint64_t gpa, uint64_t size, uint32_t flags);
 int  hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid);
 void hvf_vmx_vcpu_destroy(struct hvf_vm *vm, uint32_t vcpuid);
 int  hvf_vmx_reg_read (struct hvf_vm *vm, uint32_t vcpu, uint32_t reg,   uint64_t *val);

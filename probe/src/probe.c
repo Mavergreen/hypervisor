@@ -56,6 +56,7 @@ int main(int argc, char **argv) {
         if (mock) continue;         /* the mock cannot run a guest */
         t_prot32();
         t_kick();
+        t_mem();
     }
     if (failures) printf("\n%d FAILURE(S) in iteration %ld of %ld\n", failures, done, n);
     else if (n > 1) printf("\nALL PASS (%ld iterations)\n", n);

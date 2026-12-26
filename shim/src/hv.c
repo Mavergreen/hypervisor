@@ -14,7 +14,8 @@ static int g_fd = -1;
 
 static hv_return_t ensure_open(void) {
     if (g_fd >= 0) return HV_SUCCESS;
-    g_fd = open("/dev/hvf", O_RDWR);
+    /* Not inherited across exec; the kext allows one open at a time. */
+    g_fd = open("/dev/hvf", O_RDWR | O_CLOEXEC);
     return (g_fd >= 0) ? HV_SUCCESS : HV_NO_DEVICE;
 }
 
@@ -41,6 +42,18 @@ hv_return_t hv_vm_map(hv_uvaddr_t uva, hv_gpaddr_t gpa, size_t size, hv_memory_f
     struct hvf_map_args a; memset(&a, 0, sizeof a);
     a.uva = (uint64_t)(uintptr_t)uva; a.gpa = gpa; a.size = size; a.flags = (uint32_t)flags;
     return do_ioctl(HVF_IOC_VM_MAP, &a);
+}
+
+hv_return_t hv_vm_unmap(hv_gpaddr_t gpa, size_t size) {
+    struct hvf_map_args a; memset(&a, 0, sizeof a);
+    a.gpa = gpa; a.size = size;
+    return do_ioctl(HVF_IOC_VM_UNMAP, &a);
+}
+
+hv_return_t hv_vm_protect(hv_gpaddr_t gpa, size_t size, hv_memory_flags_t flags) {
+    struct hvf_map_args a; memset(&a, 0, sizeof a);
+    a.gpa = gpa; a.size = size; a.flags = (uint32_t)flags;
+    return do_ioctl(HVF_IOC_VM_PROTECT, &a);
 }
 
 hv_return_t hv_vcpu_create(hv_vcpuid_t *vcpu, hv_vcpu_options_t flags) {
@@ -132,8 +145,6 @@ hv_return_t hv_vcpu_interrupt(hv_vcpuid_t *vcpus, unsigned int vcpu_count) {
 /* Not implemented in this slice. Present so HVF clients link. */
 #define UNSUP(decl) hv_return_t decl { return HV_UNSUPPORTED; }
 #define U __attribute__((unused))
-UNSUP(hv_vm_unmap(U hv_gpaddr_t gpa, U size_t size))
-UNSUP(hv_vm_protect(U hv_gpaddr_t gpa, U size_t size, U hv_memory_flags_t flags))
 UNSUP(hv_vm_sync_tsc(U uint64_t tsc))
 UNSUP(hv_vcpu_read_fpstate(U hv_vcpuid_t vcpu, U void *buffer, U size_t size))
 UNSUP(hv_vcpu_write_fpstate(U hv_vcpuid_t vcpu, U void *buffer, U size_t size))

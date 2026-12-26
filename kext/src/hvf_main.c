@@ -86,6 +86,16 @@ static int hvf_ioctl_vm(u_long cmd, caddr_t data) {
         return hvf_vmx_vm_map(g_vm, a->uva, a->gpa, a->size, a->flags,
                               current_task()) ? EINVAL : 0;
     }
+    case HVF_IOC_VM_UNMAP: {
+        struct hvf_map_args *a = (struct hvf_map_args *)data;
+        if (!g_vm) return EINVAL;
+        return hvf_vmx_vm_unmap(g_vm, a->gpa, a->size) ? EINVAL : 0;
+    }
+    case HVF_IOC_VM_PROTECT: {
+        struct hvf_map_args *a = (struct hvf_map_args *)data;
+        if (!g_vm) return EINVAL;
+        return hvf_vmx_vm_protect(g_vm, a->gpa, a->size, a->flags) ? EINVAL : 0;
+    }
     case HVF_IOC_VCPU_CREATE: {
         /* The slot is not in use, so nothing that holds its lock looks
            past the "used" mark, which creation sets last. */

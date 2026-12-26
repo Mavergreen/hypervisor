@@ -38,6 +38,8 @@ struct hvf_rawcaps { uint64_t msr[18]; uint32_t cpuid1_ecx, cpuid7_ebx; uint64_t
 #define HVF_IOC_VMCS_WRITE   _IOW('h', 9, struct hvf_vmcs_args)
 #define HVF_IOC_CAP_READ     _IOWR('h', 10, struct hvf_cap_args)
 #define HVF_IOC_VCPU_RUN     _IOWR('h', 11, struct hvf_run_args)
+#define HVF_IOC_VM_UNMAP     _IOW('h', 12, struct hvf_map_args)   /* uva, flags ignored */
+#define HVF_IOC_VM_PROTECT   _IOW('h', 13, struct hvf_map_args)   /* uva ignored */
 #define HVF_IOC_VCPU_KICK    _IOW('h', 14, struct hvf_vcpu_args)
 #define HVF_IOC_RAW_CAPS     _IOR('h', 22, struct hvf_rawcaps)
 

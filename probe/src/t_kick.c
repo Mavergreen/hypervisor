@@ -3,6 +3,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 GUEST(spin);
 GUEST(skeleton);
@@ -66,6 +67,9 @@ static double kick_once(struct testvm *t, useconds_t delay, int signal_it, const
     CHECK(k.at && ran >= delay / 1000.0 * 0.8, msg);
     snprintf(msg, sizeof msg, "kick (%s): back within 100 ms of the kick", what);
     CHECK(lat >= 0 && lat < 100, msg);
+    if (!(lat >= 0 && lat < 100) || !(k.at && ran >= delay / 1000.0 * 0.8))
+        printf("  kick sent %s, run lasted %.3f ms, returned %.3f ms after the kick\n",
+               k.at ? "yes" : "no", ran, lat);
     return lat;
 }
 
@@ -86,7 +90,9 @@ void t_kick(void) {
     CHECK(OK(hv_vcpu_interrupt(&t.vcpu, 1)), "kick: interrupt a vcpu that is not running");
     t0 = mach_absolute_time();
     CHECK(OK(hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER)), "kick: run-until after an early kick");
-    CHECK(ms_since(t0) < 20, "kick: an early kick returns the next run at once");
+    double early = ms_since(t0);
+    CHECK(early < 20, "kick: an early kick returns the next run at once");
+    if (early >= 20) printf("  it took %.3f ms\n", early);
     hv_vmx_vcpu_read_vmcs(t.vcpu, 0x4402, &reason);
     CHECK((reason & 0x8000ffff) == 1, "kick: an early kick reads as exit reason 1");
 
@@ -114,7 +120,10 @@ void t_kick(void) {
         hv_vmx_vcpu_read_vmcs(t.vcpu, 0x4402, &reason);
         if ((reason & 0x8000ffff) != 10) bad++;
     }
-    if (load > 0) kill(load, SIGKILL);
+    /* The child holds the device open too; it must be gone before the VM
+       is destroyed, or the device stays busy. */
+    if (load > 0) { kill(load, SIGKILL); waitpid(load, NULL, 0); }
+    if (bad) printf("  %d of %d calls were wrong, last reason %#llx\n", bad, n, (unsigned long long)reason);
     CHECK(bad == 0, "run-until: every return is the guest's CPUID exit, never a host interrupt");
 
     /* Destroying the vcpu from another thread gets a spinning run out. */
@@ -126,6 +135,7 @@ void t_kick(void) {
     double lat = k.at ? ms_since(k.at) : -1;
     pthread_join(th, NULL);
     CHECK(lat >= 0 && lat < 200, "destroy during run: the run returns within 200 ms");
+    if (!(lat >= 0 && lat < 200)) printf("  it took %.3f ms\n", lat);
     CHECK(OK(hv_vm_destroy()), "destroy during run: the VM is then destroyed");
     free(t.page);
 

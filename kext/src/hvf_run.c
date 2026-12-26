@@ -227,8 +227,8 @@ int hvf_synth_read(struct hvf_vcpu *v, uint32_t field, uint64_t *val) {
 
 /* One VM entry and its exit. entered: entries this run has already made.
    Returns 0 with *kicked set and no entry made if a kick was waiting. */
-static int run_once(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
-                    uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked) {
+static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
+                     uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked) {
     struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);
     struct hvf_dtr gdtr, idtr;
     uint16_t ldtr, ds, es, fs, gs;
@@ -377,6 +377,19 @@ static int run_once(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     *exit_reason = (uint32_t)reason;
     *qualification = qual;
     return 0;
+}
+
+/* The EPT stays as it is for the length of one entry. Whoever wants to take
+   memory from the guest waits for this vcpu's next exit, which a host
+   interrupt brings if nothing else does, and gets in before it re-enters. */
+static int run_once(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
+                    uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked) {
+    int r;
+    if (!vm) return 1;
+    lck_rw_lock_shared(vm->ept_lock);
+    r = run_entry(vm, vcpu, entered, exit_reason, qualification, kicked);
+    lck_rw_unlock_shared(vm->ept_lock);
+    return r;
 }
 
 int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,

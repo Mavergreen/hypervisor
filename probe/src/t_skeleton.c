@@ -115,10 +115,10 @@ void t_skeleton(int dump) {
     CHECK(OK(hv_vm_map(guest_page, 0x1000, 0x1000,
                        HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
           "hv_vm_map guest page at GPA 0x1000");
-    if (!oracle && !mock)
-        CHECK(!OK(hv_vm_map(guest_page, 0x1000, 0x1000,
-                            HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
-              "mapping over a mapped GPA is refused");
+    if (!mock)
+        CHECK(OK(hv_vm_map(guest_page, 0x1000, 0x1000,
+                           HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
+              "mapping over a mapped GPA replaces the mapping");
 
     if (mock) goto teardown;    /* the mock cannot run a guest */
 
@@ -189,22 +189,21 @@ void t_skeleton(int dump) {
               && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x201a, &v)) && v == 0,
               "host addresses are not readable through the VMCS");
 
-    if (!oracle && !quiet) {
-        /* Too big for the kext's fixed EPT table pool: the map must fail, and
-           must leave nothing mapped. If it left entries behind, the guest
-           would reach the HLT below through pages the kext no longer holds. */
-        size_t big_size = 128u << 20;
-        unsigned char *big = mmap(NULL, big_size, PROT_READ | PROT_WRITE,
-                                  MAP_ANON | MAP_PRIVATE, -1, 0);
-        CHECK(big != MAP_FAILED, "alloc oversized region");
-        big[0] = 0xf4;
-        CHECK(!OK(hv_vm_map(big, 0x2000, big_size,
+    if (!oracle) {
+        /* Memory that cannot be wired: the map must fail, and must leave
+           nothing mapped. If it left entries behind, the guest would reach
+           memory the kext does not hold. */
+        size_t gone_size = 0x4000;
+        void *gone = mmap(NULL, gone_size, PROT_READ | PROT_WRITE,
+                          MAP_ANON | MAP_PRIVATE, -1, 0);
+        CHECK(gone != MAP_FAILED, "alloc a region to give back");
+        munmap(gone, gone_size);
+        CHECK(!OK(hv_vm_map(gone, 0x2000, gone_size,
                             HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)),
-              "oversized hv_vm_map is refused");
+              "hv_vm_map of memory that is not there is refused");
         CHECK(OK(hv_vcpu_write_register(vcpu, HV_X86_RIP, 0x2000)), "point RIP into the refused range");
         reason = run_to_exit(vcpu);
         CHECK((reason & 0x8000ffff) == 48, "refused map left nothing mapped (EPT violation 48)");
-        munmap(big, big_size);
     }
 
 teardown:

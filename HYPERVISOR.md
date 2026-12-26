@@ -493,6 +493,16 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   entering the guest; an event that was due for injection is then reported as
   cut short (IDT-vectoring information) and withdrawn, as the CPU itself
   would have done had the interrupt landed on the entry.
+- **Guest memory. MEASURED in the dev guest, 2026-12-26.** Mapping wires the
+  client's pages for as long as they are mapped; a probe iteration that maps,
+  uses, partly unmaps and releases 256 MiB takes about 0.3 s (300 iterations
+  in 96 to 110 s under load). An unmap of one page out of a 256 MiB range
+  under a running vcpu returned the run 29 to 40 ms after the call began,
+  nearly all of it re-wiring the rest of the range. Leaving out the INVEPT
+  before entry changed no test result under Fusion (`ALL PASS` with it
+  removed), so no test here proves the INVEPT is needed; UNVERIFIED on metal.
+  Under load (`yes` on both guest CPUs) the kick latency above rises to as
+  much as 36 ms without a signal and 44 ms with one, worst of 10.
 - **`hv_vcpu_run_until` goes back into the guest after host-interrupt exits**:
   up to 64 times in the kernel with interrupts on in between, then through
   user space, so signals arrive. It returns for a kick, for any other exit,

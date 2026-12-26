@@ -20,10 +20,107 @@ void hvf_vmcs_leave(struct hvf_vcpu *v) {
     (void)ml_set_interrupts_enabled(v->saved_intr);
 }
 
+static lck_grp_t *hvf_grp;
+
 int hvf_vmx_global_init(void) {
-    return host_vmxon(FALSE) == VMX_OK ? 0 : 1;
+    hvf_grp = lck_grp_alloc_init("hvf.vm", LCK_GRP_ATTR_NULL);
+    if (!hvf_grp) return 1;
+    if (host_vmxon(FALSE) != VMX_OK) { lck_grp_free(hvf_grp); hvf_grp = NULL; return 1; }
+    return 0;
 }
-void hvf_vmx_global_fini(void) { host_vmxoff(); }
+void hvf_vmx_global_fini(void) {
+    host_vmxoff();
+    if (hvf_grp) { lck_grp_free(hvf_grp); hvf_grp = NULL; }
+}
+
+/* One hv_vm_map call's worth of guest memory, or what is left of it. */
+struct hvf_range {
+    struct hvf_range *next;
+    uint64_t          gpa, size, uva;
+    struct hvf_pin    pin;
+};
+
+static struct hvf_range *range_new(uint64_t uva, uint64_t gpa, uint64_t size) {
+    struct hvf_range *r = (struct hvf_range *)_MALLOC(sizeof(*r), M_TEMP, M_WAITOK | M_ZERO);
+    if (!r) return NULL;
+    r->gpa = gpa; r->size = size; r->uva = uva;
+    if (hvf_user_pin(&r->pin, current_task(), uva, size)) { _FREE(r, M_TEMP); return NULL; }
+    return r;
+}
+static void range_free(struct hvf_range *r) {
+    if (!r) return;
+    hvf_user_unpin(&r->pin);
+    _FREE(r, M_TEMP);
+}
+
+/* Calls fn(vm, gpa, hpa, arg) for each page of the range, with the physical
+   page its pin holds. Stops at the first non-zero return, or returns 1 where
+   the pin has no page; *done is how many bytes were visited. */
+static int range_each_page(struct hvf_vm *vm, struct hvf_range *r, uint64_t *done,
+                           int (*fn)(struct hvf_vm *, uint64_t, uint64_t, uint32_t),
+                           uint32_t arg) {
+    uint64_t off = 0;
+    while (off < r->size) {
+        uint64_t len = 0, pa = hvf_user_pin_phys(&r->pin, off, &len);
+        if (!pa || (pa & 0xfff) || len < 0x1000) { *done = off; return 1; }
+        for (; len >= 0x1000 && off < r->size; len -= 0x1000, off += 0x1000, pa += 0x1000)
+            if (fn(vm, r->gpa + off, pa, arg)) { *done = off; return 1; }
+    }
+    *done = off;
+    return 0;
+}
+static int page_install(struct hvf_vm *vm, uint64_t gpa, uint64_t hpa, uint32_t perms) {
+    return hvf_ept_map_page(&vm->ept, gpa, hpa, perms);
+}
+static int page_is_mapped_to(struct hvf_vm *vm, uint64_t gpa, uint64_t hpa, uint32_t unused) {
+    (void)unused;
+    return hvf_ept_lookup(&vm->ept, gpa) != hpa;
+}
+
+/* A fresh pin on part of a range that is already mapped, for when the rest
+   of it goes away. The caller's address space may have changed since the
+   map call, so the new pin must hold the very pages the guest is using. */
+static struct hvf_range *range_part(struct hvf_vm *vm, struct hvf_range *r,
+                                    uint64_t gpa, uint64_t size) {
+    uint64_t done;
+    struct hvf_range *n = range_new(r->uva + (gpa - r->gpa), gpa, size);
+    if (n && range_each_page(vm, n, &done, page_is_mapped_to, 0)) { range_free(n); n = NULL; }
+    return n;
+}
+
+/* Take [gpa, gpa + size) out of the guest: unmap it and let its memory go.
+   A range that only partly lies inside is split. Either everything happens
+   or, on failure, nothing. Caller holds ept_lock exclusively. */
+static int carve(struct hvf_vm *vm, uint64_t gpa, uint64_t size) {
+    uint64_t end = gpa + size;
+    struct hvf_range *r, **pp, *left = NULL, *right = NULL;
+    for (r = vm->ranges; r; r = r->next) {
+        uint64_t rend = r->gpa + r->size;
+        if (r->gpa < gpa && gpa < rend && !(left = range_part(vm, r, r->gpa, gpa - r->gpa)))
+            goto fail;
+        if (r->gpa < end && end < rend && !(right = range_part(vm, r, end, rend - end)))
+            goto fail;
+    }
+    for (pp = &vm->ranges; (r = *pp); ) {
+        uint64_t rend = r->gpa + r->size;
+        if (r->gpa < end && gpa < rend) {
+            uint64_t lo = r->gpa > gpa ? r->gpa : gpa, hi = rend < end ? rend : end;
+            /* Cached translations go at the INVEPT before the next entry. */
+            for (; lo < hi; lo += 0x1000) hvf_ept_unmap_page(&vm->ept, lo);
+            *pp = r->next;
+            range_free(r);
+        } else {
+            pp = &r->next;
+        }
+    }
+    if (left)  { left->next = vm->ranges;  vm->ranges = left; }
+    if (right) { right->next = vm->ranges; vm->ranges = right; }
+    return 0;
+fail:
+    range_free(left);
+    range_free(right);
+    return 1;
+}
 
 int hvf_vmx_vm_create(struct hvf_vm **vm) {
     struct hvf_vm *p;
@@ -36,55 +133,79 @@ int hvf_vmx_vm_create(struct hvf_vm **vm) {
     if (!(cap & (1ull << 20)) || !(cap & (3ull << 25))) return 1;
     p = (struct hvf_vm *)_MALLOC(sizeof(*p), M_TEMP, M_WAITOK | M_ZERO);
     if (!p) return 1;
-    if (hvf_ept_init(&p->ept)) { _FREE(p, M_TEMP); return 1; }
+    p->ept_lock = lck_rw_alloc_init(hvf_grp, LCK_ATTR_NULL);
+    if (!p->ept_lock) { _FREE(p, M_TEMP); return 1; }
+    if (hvf_ept_init(&p->ept)) { lck_rw_free(p->ept_lock, hvf_grp); _FREE(p, M_TEMP); return 1; }
     *vm = p;
     return 0;
 }
 void hvf_vmx_vm_destroy(struct hvf_vm *vm) {
+    struct hvf_range *r;
     if (!vm) return;
     for (uint32_t i = 0; i < HVF_MAX_VCPU; i++) hvf_vmx_vcpu_destroy(vm, i);
     hvf_ept_destroy(&vm->ept);
-    for (int i = 0; i < vm->npins; i++) hvf_user_unpin(&vm->pin[i]);
+    while ((r = vm->ranges)) { vm->ranges = r->next; range_free(r); }
+    lck_rw_free(vm->ept_lock, hvf_grp);
     _FREE(vm, M_TEMP);
+}
+
+/* Apple's flag bits happen to be EPT's: read 1, write 2, execute 4. */
+static int flags_to_perms(uint32_t flags, uint32_t *perms) {
+    if ((flags & ~7u) || !(flags & 1)) return 1;    /* EPT cannot do write without read */
+    *perms = flags;
+    return 0;
+}
+static int gpa_range_bad(uint64_t gpa, uint64_t size) {
+    return !size || ((gpa | size) & 0xfff) || gpa + size < gpa;
 }
 
 int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
                    uint64_t size, uint32_t flags, task_t task) {
-    struct hvf_pin *pin;
+    struct hvf_range *r;
     uint32_t perms = 0;
-    if (!vm || !size || ((uva | gpa | size) & 0xfff)) return 1;
-    if (gpa + size < gpa) return 1;
-    /* Apple's flag bits happen to be EPT's: read 1, write 2, execute 4. */
-    if (flags & 1) perms |= HVF_EPT_R;
-    if (flags & 2) perms |= HVF_EPT_W;
-    if (flags & 4) perms |= HVF_EPT_X;
-    if ((flags & ~7u) || !(perms & HVF_EPT_R)) return 1;
-    if (vm->npins >= HVF_MAX_PINS) return 1;
-    /* There is no unmap yet, so a second mapping of a guest page would
-       leave the first one's memory wired with nothing pointing at it. */
-    for (int i = 0; i < vm->npins; i++)
-        if (gpa < vm->pin_gpa[i] + vm->pin_size[i] && vm->pin_gpa[i] < gpa + size)
-            return 1;
-    /* Each remaining table maps at most 2 MiB. Refuse what cannot fit
-       before wiring it; the exact check is the rollback below. */
-    if ((size >> 21) > (uint64_t)(HVF_EPT_MAX_TABLES - vm->ept.ntables)) return 1;
-    pin = &vm->pin[vm->npins];
-    if (hvf_user_pin(pin, task, uva, size)) return 1;
-    for (uint64_t off = 0; off < size; off += 0x1000) {
-        uint64_t hpa = hvf_user_pin_phys(pin, off);
-        if (!hpa || hvf_ept_map_page(&vm->ept, gpa + off, hpa, perms)) {
-            /* Take back what this call installed before letting the pages
-               go, or the guest keeps access to memory nobody holds. Cached
-               translations go at the INVEPT before the next entry. */
-            for (uint64_t undo = 0; undo < off; undo += 0x1000)
-                hvf_ept_unmap_page(&vm->ept, gpa + undo);
-            hvf_user_unpin(pin);
-            return 1;
-        }
+    uint64_t done = 0;
+    if (!vm || task != current_task() || gpa_range_bad(gpa, size) || (uva & 0xfff)) return 1;
+    if (gpa + size > (1ull << 48) || flags_to_perms(flags, &perms)) return 1;
+    /* Everything that can fail for want of memory comes before the old
+       mapping is touched. */
+    r = range_new(uva, gpa, size);
+    if (!r) return 1;
+    lck_rw_lock_exclusive(vm->ept_lock);
+    if (hvf_ept_reserve(&vm->ept, gpa, size) || carve(vm, gpa, size)) goto fail;
+    if (range_each_page(vm, r, &done, page_install, perms)) {
+        /* The pin has a hole. Take back what this call installed before
+           letting the pages go, or the guest keeps access to memory nobody
+           holds. What was mapped here before is gone. */
+        for (uint64_t undo = 0; undo < done; undo += 0x1000)
+            hvf_ept_unmap_page(&vm->ept, gpa + undo);
+        goto fail;
     }
-    vm->pin_gpa[vm->npins] = gpa;
-    vm->pin_size[vm->npins] = size;
-    vm->npins++;
+    r->next = vm->ranges;
+    vm->ranges = r;
+    lck_rw_unlock_exclusive(vm->ept_lock);
+    return 0;
+fail:
+    lck_rw_unlock_exclusive(vm->ept_lock);
+    range_free(r);
+    return 1;
+}
+
+int hvf_vmx_vm_unmap(struct hvf_vm *vm, uint64_t gpa, uint64_t size) {
+    int r;
+    if (!vm || gpa_range_bad(gpa, size)) return 1;
+    lck_rw_lock_exclusive(vm->ept_lock);
+    r = carve(vm, gpa, size);
+    lck_rw_unlock_exclusive(vm->ept_lock);
+    return r;
+}
+
+int hvf_vmx_vm_protect(struct hvf_vm *vm, uint64_t gpa, uint64_t size, uint32_t flags) {
+    uint32_t perms = 0;
+    if (!vm || gpa_range_bad(gpa, size) || flags_to_perms(flags, &perms)) return 1;
+    lck_rw_lock_exclusive(vm->ept_lock);
+    for (uint64_t off = 0; off < size; off += 0x1000)
+        hvf_ept_protect_page(&vm->ept, gpa + off, perms);
+    lck_rw_unlock_exclusive(vm->ept_lock);
     return 0;
 }
 

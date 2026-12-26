@@ -23,8 +23,9 @@ struct hvf_pin {
 };
 
 int      hvf_user_pin(struct hvf_pin *pin, void *task, uint64_t uva, uint64_t size);
-/* Physical address of the page at byte offset off; 0 on failure. */
-uint64_t hvf_user_pin_phys(struct hvf_pin *pin, uint64_t off);
+/* Physical address of the byte at offset off, and in *len how many bytes
+   from there are contiguous; 0 on failure. */
+uint64_t hvf_user_pin_phys(struct hvf_pin *pin, uint64_t off, uint64_t *len);
 void     hvf_user_unpin(struct hvf_pin *pin);
 
 #ifdef __cplusplus

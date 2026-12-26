@@ -12,7 +12,8 @@
 #include <i386/vmx.h>
 #include <i386/machine_routines.h>
 #include "hvf_mem.h"
-#define HVF_MAX_PINS 16
+#include <kern/locks.h>
+#include <kern/task.h>
 /* Indices into Apple's hv_x86_reg_t (shim hv.h). RIP, RFLAGS and RSP live in
    the VMCS; RAX..R15 live in the shadow array, which is indexed the same way. */
 #define REG_RIP    0
@@ -80,9 +81,12 @@ struct hvf_vcpu {
 struct hvf_vm {
     struct hvf_vcpu vcpu[HVF_MAX_VCPU];
     struct hvf_ept  ept;
-    struct hvf_pin  pin[HVF_MAX_PINS];   /* guest memory, wired while mapped */
-    uint64_t        pin_gpa[HVF_MAX_PINS], pin_size[HVF_MAX_PINS];
-    int             npins;
+    /* Guest memory, wired while mapped: ranges that do not overlap, in no
+       order. A vcpu holds ept_lock shared across each single VM entry;
+       whoever changes the EPT or the ranges holds it exclusively, so no
+       vcpu is in the guest while a page is taken away. */
+    struct hvf_range *ranges;
+    lck_rw_t        *ept_lock;
 };
 
 static inline uint64_t hvf_rdmsr(uint32_t msr) {

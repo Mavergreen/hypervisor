@@ -37,12 +37,13 @@ int hvf_user_pin(struct hvf_pin *pin, void *task, uint64_t uva, uint64_t size) {
     return 0;
 }
 
-uint64_t hvf_user_pin_phys(struct hvf_pin *pin, uint64_t off) {
+uint64_t hvf_user_pin_phys(struct hvf_pin *pin, uint64_t off, uint64_t *out_len) {
     IOMemoryDescriptor *md = (IOMemoryDescriptor *)pin->md;
     IOByteCount len = 0;
     addr64_t pa;
     if (!md) return 0;
     pa = md->getPhysicalSegment(off, &len, kIOMemoryMapperNone);
+    *out_len = len;
     return len ? pa : 0;
 }
 
