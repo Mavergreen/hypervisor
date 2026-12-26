@@ -76,5 +76,6 @@ void t_irq(void);
 void t_count(void);
 int  spin_forever(void);
 int  bad_entries(long n);
+int  kick_latency(int n);
 
 #endif

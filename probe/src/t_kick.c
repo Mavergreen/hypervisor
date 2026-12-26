@@ -14,7 +14,7 @@ struct kicker {
     useconds_t delay;
     int destroy;            /* 1: destroy the vcpu, 2: destroy the VM, instead of interrupting */
     pthread_t signal_to;    /* also signal this thread, if signal_it */
-    int signal_it;
+    int signal_it;          /* 1: after the interrupt call, 2: before it, as QEMU does */
     volatile uint64_t at;   /* mach time just before the call */
     volatile hv_return_t ret;
 };
@@ -23,10 +23,11 @@ static void *kicker_main(void *arg) {
     struct kicker *k = arg;
     usleep(k->delay);
     k->at = mach_absolute_time();
+    if (k->signal_it == 2) pthread_kill(k->signal_to, SIGUSR1);
     if (k->destroy == 2) k->ret = hv_vm_destroy();
     else if (k->destroy) k->ret = hv_vcpu_destroy(k->vcpu);
     else k->ret = hv_vcpu_interrupt(&k->vcpu, 1);
-    if (k->signal_it) pthread_kill(k->signal_to, SIGUSR1);
+    if (k->signal_it == 1) pthread_kill(k->signal_to, SIGUSR1);
     return NULL;
 }
 
@@ -74,7 +75,8 @@ void t_kick(void) {
     uint64_t reason = 0, t0;
     useconds_t delay = quiet ? 2000 : 50000;
     int rounds = quiet ? 1 : 10;
-    double worst[2] = { 0, 0 };
+    static const char *const how[] = { "no signal", "with a signal", "a signal first" };
+    double worst[3] = { 0, 0, 0 };
     pid_t load = -1;
 
     signal(SIGUSR1, on_usr1);
@@ -93,14 +95,15 @@ void t_kick(void) {
     CHECK((reason & 0x8000ffff) == 1, "kick: an early kick reads as exit reason 1");
 
     /* The early kick was used up: the next run spins until kicked again. */
-    for (int s = 0; s < 2; s++)
+    for (int s = 0; s < 3; s++)
         for (int i = 0; i < rounds; i++) {
-            double lat = kick_once(&t, delay, s, s ? "with a signal" : "no signal");
+            double lat = kick_once(&t, delay, s, how[s]);
             if (lat > worst[s]) worst[s] = lat;
         }
     if (!quiet)
-        printf("kick latency, worst of %d: %.3f ms without a signal, %.3f ms with pthread_kill\n",
-               rounds, worst[0], worst[1]);
+        printf("kick latency, worst of %d: %.3f ms without a signal, %.3f ms with pthread_kill, "
+               "%.3f ms with pthread_kill first, as QEMU does\n",
+               rounds, worst[0], worst[1], worst[2]);
 
     /* Run-until hides host interrupts: the skeleton's first exit is always
        CPUID, even with another process competing for the CPU. */
@@ -164,4 +167,38 @@ int spin_forever(void) {
     printf("spinning\n"); fflush(stdout);
     for (;;)
         if (!OK(hv_vcpu_run_until(vcpu, HV_DEADLINE_FOREVER))) return 1;
+}
+
+static int by_size(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+/* --kick-latency N: N kicks of a spinning vcpu for each way of kicking, and
+   how long until hv_vcpu_run_until returned. */
+int kick_latency(int n) {
+    static const char *const how[] = { "no signal", "signal after", "signal before" };
+    struct testvm t;
+    double *ms = calloc(n, sizeof *ms);
+    signal(SIGUSR1, on_usr1);
+    if (!ms || !testvm_open(&t, 0x1000)) { printf("no VM\n"); return 1; }
+    spin_setup(&t);
+    for (int s = 0; s < 3; s++) {
+        int late = 0;
+        for (int i = 0; i < n; i++) {
+            struct kicker k = { .vcpu = t.vcpu, .delay = 2000 + i % 7 * 300,
+                                .signal_to = pthread_self(), .signal_it = s };
+            pthread_t th;
+            if (pthread_create(&th, NULL, kicker_main, &k)) return 1;
+            hv_vcpu_run_until(t.vcpu, HV_DEADLINE_FOREVER);
+            ms[i] = ms_since(k.at);
+            pthread_join(th, NULL);
+            late += ms[i] > 1.0;
+        }
+        qsort(ms, n, sizeof *ms, by_size);
+        printf("%-13s: median %.3f ms, 90%% %.3f, 99%% %.3f, worst %.3f; over 1 ms: %d of %d\n",
+               how[s], ms[n / 2], ms[n * 9 / 10], ms[n * 99 / 100], ms[n - 1], late, n);
+    }
+    testvm_close(&t);
+    free(ms);
+    return 0;
 }

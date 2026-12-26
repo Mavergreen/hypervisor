@@ -43,6 +43,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--expect-busy")) return hv_vm_create(HV_VM_DEFAULT) == HV_BUSY ? 0 : 1;
         else if (!strcmp(argv[i], "--bad-entries") && i + 1 < argc)
             return bad_entries(strtol(argv[i + 1], NULL, 10));
+        else if (!strcmp(argv[i], "--kick-latency") && i + 1 < argc)
+            return kick_latency(atoi(argv[i + 1]));
         else if (!strcmp(argv[i], "--dump")) dump = 1;
         else if (!strcmp(argv[i], "--spin")) spin = 1;
         else if (!strcmp(argv[i], "--oracle")) oracle = 1;

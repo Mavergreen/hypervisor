@@ -76,6 +76,8 @@ scutil --set ComputerName hvfdev; scutil --set LocalHostName hvfdev
 systemsetup -setremotelogin on || launchctl load -w /System/Library/LaunchDaemons/ssh.plist
 pmset -a sleep 0 displaysleep 0 disksleep 0
 softwareupdate --schedule off
+# The login window's screen saver draws in software and takes most of a CPU.
+defaults write /Library/Preferences/com.apple.screensaver loginWindowIdleTime 0
 rm -f /Library/LaunchDaemons/dev.mavergreen.hvfdev.firstboot.plist
 EOF
   sudo chmod 755 "$TGT/usr/local/hvfdev/firstboot.sh"
