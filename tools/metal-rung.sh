@@ -87,6 +87,19 @@ beside() {
 # What a test puts in the log on purpose, or judges itself, is not the runner's.
 judged_itself() { t0=$(date +%s); "$@"; rc=$?; echo "$t0 $(date +%s)" >> $M/$r.expected; return $rc; }
 busy() { i=0; while [ $i -lt $(sysctl -n hw.logicalcpu) ]; do yes > /dev/null & loads="$loads $!"; i=$((i + 1)); done; }
+# Sleeps for about a minute; the clock wakes it. A wake by the clock may be a
+# dark one, which would go back to sleep: caffeinate stops that.
+nap() {
+    say "sleep $1"
+    was=$(sysctl -n kern.waketime); n=0
+    sudo -n pmset relative wake 60 && sudo -n pmset sleepnow || fail "pmset"
+    until [ "$(sysctl -n kern.waketime)" != "$was" ]; do
+        sleep 2; n=$((n + 1)); [ $n -lt 90 ] || fail "it did not sleep and wake"
+    done
+    caffeinate -u -t 120 &
+    echo "slept:$(sysctl -n kern.sleeptime | sed 's/.*}//'), woke:$(sysctl -n kern.waketime | sed 's/.*}//')"
+    sleep 5
+}
 alpine_pass() { sh tests/alpine-work.sh hvf; }
 
 # Kernel arguments for Alpine on this machine, if it needs its own.
@@ -161,6 +174,26 @@ case $r in
     step "Alpine's workloads" alpine_pass
     step "load again" load
     step "the probe after it" probe ;;
+7c)
+    step "load" load
+    step "the probe before" probe
+    nap "with no VM"
+    step "the probe after waking" probe
+    step "unload after waking" unload
+    step "load after waking" load
+    step "Alpine up" sh tools/alpine.sh up hvf
+    nap "with an idle Alpine"
+    step "Alpine answers after waking" sh tools/alpine.sh ssh hvf 'cat /proc/uptime; dmesg | tail -3'
+    step "and works" sh tools/alpine.sh ssh hvf /work/disk-read
+    step "Alpine down" sh tools/alpine.sh down hvf
+    say "a spinning vcpu"
+    sudo -n ./probe/hvf_probe --spin > $M/spin.out 2>&1 & sleep 2
+    nap "with a spinning vcpu"
+    a=$(sysctl -n kern.hvf.entries); sleep 2; b=$(sysctl -n kern.hvf.entries)
+    echo "entries $a, 2 s later $b"
+    sudo -n pkill -9 -f 'hvf_probe --spin'; sleep 1
+    [ "$b" -gt "$a" ] || fail "the vcpu that spun through sleep"
+    step "the probe after that" probe ;;
 *) fail "no rung $r" ;;
 esac
 
