@@ -48,11 +48,12 @@ alive="$sudo kill -0 \$(cat $R/pid0 2>/dev/null) 2>/dev/null"      # false when 
 # Runs $* in the guest, from the system QEMU runs on. Its stderr comes on stdout.
 # With again=3 a connection that dies within a second is made again, up to
 # three times: of two made at the same moment, QEMU's port forwarding here
-# drops one (measured: 8 of 8 rounds, under tcg and without the kext too).
+# drops one (measured: 8 of 8 rounds, under tcg and without the kext too). What
+# ssh itself has to say goes to $R/ssh.log, apart from the output.
 again=0
 guest() {
     on "n=0; while :; do t=\$(date +%s)
-        ${feed:-} $ssh -i $images/id_ed25519 -p 2222 -o IdentitiesOnly=yes -o UserKnownHostsFile=/dev/null \
+        ${feed:-} $ssh -E $R/ssh.log -i $images/id_ed25519 -p 2222 -o IdentitiesOnly=yes -o UserKnownHostsFile=/dev/null \
         -o StrictHostKeyChecking=no -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=100 \
         -o ServerAliveInterval=30 -o ServerAliveCountMax=4 root@127.0.0.1 \
         '$(printf %s "$*" | sed "s/'/'\\\\''/g")' 2>&1
