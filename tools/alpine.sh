@@ -46,11 +46,19 @@ else
 fi
 alive="$sudo kill -0 \$(cat $R/pid0 2>/dev/null) 2>/dev/null"      # false when there is no pid0
 # Runs $* in the guest, from the system QEMU runs on. Its stderr comes on stdout.
+# With again=3 a connection that dies within a second is made again, up to
+# three times: of two made at the same moment, QEMU's port forwarding here
+# drops one (measured: 8 of 8 rounds, under tcg and without the kext too).
+again=0
 guest() {
-    on "${feed:-} $ssh -i $images/id_ed25519 -p 2222 -o IdentitiesOnly=yes -o UserKnownHostsFile=/dev/null \
+    on "n=0; while :; do t=\$(date +%s)
+        ${feed:-} $ssh -i $images/id_ed25519 -p 2222 -o IdentitiesOnly=yes -o UserKnownHostsFile=/dev/null \
         -o StrictHostKeyChecking=no -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=100 \
         -o ServerAliveInterval=30 -o ServerAliveCountMax=4 root@127.0.0.1 \
-        '$(printf %s "$*" | sed "s/'/'\\\\''/g")' 2>&1"
+        '$(printf %s "$*" | sed "s/'/'\\\\''/g")' 2>&1
+        rc=\$?; n=\$((n + 1))
+        [ \$rc -eq 255 ] && [ \$n -le $again ] && [ \$((\$(date +%s) - t)) -le 1 ] || exit \$rc
+        sleep 0.\$((n * 3)); done"
 }
 # Waits for login prompt number $1, then for ssh. Ceilings: 10 and 2 minutes.
 await_up() {
@@ -115,8 +123,8 @@ reboot)
     guest reboot || true
     await_up $((n + 1))
     ;;
-ssh) guest "$@" ;;
-send) from=$1; shift; feed="$from |"; guest "$@" ;;
+ssh) again=3; guest "$@" ;;
+send) from=$1; shift; feed="$from |" again=3; guest "$@" ;;
 on) on "$1" ;;
 down)
     on "$alive" || die "no QEMU is running [$accel]"
