@@ -303,9 +303,9 @@ Mavericks natively). It is the most "you"-shaped demonstration of the HVF payoff
 
 Gating question for the whole edifice: **does step 1 work?**
 
-**Answer so far (2026-12-26): yes under nested VT-x, not yet tried on metal.**
-Unpatched QEMU 11.1.4 with `-accel hvf` boots Linux to a shell there. See
-"Open items" for the measurements and for what only metal can answer.
+**Answer so far (2026-12-27): yes, under nested VT-x and on one real Mac.**
+Unpatched QEMU 11.1.4 with `-accel hvf` runs Alpine's workloads on a
+MacBookPro10,1. See "Metal check 1" under "Open items".
 
 ## Roadmap after the walking skeleton (maintainer's order, 2026-12-26)
 
@@ -317,8 +317,9 @@ comes. Later items are queued in `.superpowers/QUEUE.md`.
 2. **Useful guest** (slice 3; spec and plan dated 2026-12-26): disk and
    network. Results under "Open items". Networking is QEMU's user-mode stack at
    first; see "Networking" below.
-3. **Metal check 1** on the MacPro6,1, with the Apple-HVF oracle run in the
-   same sitting.
+3. **Metal check 1**: on a MacBookPro10,1 first, with the Apple-HVF oracle
+   there. The MacPro6,1 waits until just before the first Mavergreen release
+   (maintainer, 2026-12-27).
 4. **NetBSD accelerated guest**, the early payoff; quaude running in it is the
    demonstration. One vCPU and modest speed are enough.
 5. **Speed** (keeping the VMCS loaded, VMRESUME), then **metal check 2**.
@@ -647,32 +648,53 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   - Not shown: 10.9's stock `ssh` (6.2p2) logging in, since it offers only
     keys a current `sshd` refuses (the tests use the Mac Pro's 10.5p1); the
     installer without a package repository.
-- **OPEN: what only metal check 1 can answer.** All UNVERIFIED; everything
-  above ran on Fusion's emulated VT-x, which may accept what a CPU rejects.
-  - Every host-state restore on a real CPU: DR0-DR3, DR6, DR7, STAR, LSTAR,
-    CSTAR, FMASK, KERNEL_GS base, TSC_AUX, XCR0, extended state, CR0.TS, CR0.CD,
-    CR8.
-  - Loading a non-canonical DR0-DR3. Under Fusion a guest's `mov` of 1<<63 to
-    DR0 did not fault, nor did the kext's own reload of it. If a real CPU
-    faults there, the host panics. Try the guest's `mov` first.
-  - Whether the INVEPT before entry is needed (no test here fails without it).
-  - How long a kick takes on 12 CPUs, most of them idle, where the next host
-    interrupt may be further away.
-  - The size of the host's XSAVE area against the 4096 bytes the kext allows.
-  - Running beside `vmx86` while Fusion has a VM up.
-  - How long interrupts stay off around an entry (`kern.hvf.irqoff_*`). The
-    figures above include whatever Fusion did to the dev guest's CPU.
-  - Whether a guest can measure its TSC, and if not, what `tsc_early_khz`
-    must be: `machdep.tsc.frequency` is 3500000000 there, not the image's
-    3500055000.
-  - Whether `no_timer_check` is needed.
-  - Everything slice 3 measured: the workloads, the clock's drift, the
-    endurance run.
+- **Metal check 1 on the laptop. MEASURED 2026-12-26 and 27** on a MacBookPro10,1
+  (i7-3720QM, 4 cores, 8 threads, OS X 10.9.5) with `tools/metal.sh
+  magical-mattress climb RUNG`, source `0d4ca680ad45`. The MacPro6,1 has not
+  loaded the real kext yet.
+  - No panic, no reset, no `hvf:` warning, no damage to the canary file, and no
+    failure of the kext's own check of the host's state after each entry. Two
+    rungs failed at first, both on faults in the test scripts.
+  - 10,000 iterations of the probe idle and 10,000 beside 8 busy processes.
+    Another process's floating point, checked all along: 0 results wrong.
+  - Every VMCS field and capability in `--dump` is the same as in the Fusion
+    guest. The CPU itself has more: the preemption timer, loading
+    PERF_GLOBAL_CTRL, virtualized APIC accesses. The kext offers none of them.
+  - **A non-canonical DR0 and a STAR with bits 31:0 set** do not fault on this
+    CPU, neither in the guest (`--risky dr-guest`, `star-guest`) nor when the
+    kext loads them (`dr-kext`, `star-kext`). The kext still refuses them from a
+    client, unless the guest stored them there itself. A newer CPU may differ.
+  - **A kick** takes 0.03 to 0.05 ms, idle. Of 1000 beside 8 busy processes the
+    median was 0.013 to 0.023 ms, 99% were under 4.5 ms, and the worst took
+    8.4 ms.
+  - **Interrupts off** around an entry: 0.056 ms at the longest.
+  - **The host's XSAVE area** is 832 bytes of the 4096 the kext allows.
+  - **Alpine** boots to a shell in 5 s (dev guest: 22 to 30), compiles in 17 s
+    (38 to 68), installs in 65 s (327).
+  - **TSC:** the guest cannot measure it here either. Without `tsc_early_khz` it
+    gives up on the PIT, the HPET and the PM timer, and runs on `hpet`. With
+    `machdep.tsc.frequency` / 1000 (2594089) it runs on `tsc-early`. The value
+    belongs to the machine, not to the image: it goes in `~/metal/kargs` there.
+  - **`no_timer_check` was not needed:** 10 of 10 boots without it idle, and 10
+    of 10 beside 8 busy processes.
+  - **Beside Fusion:** the probe 100 times and Alpine's workloads pass with
+    Fusion's kexts loaded, with an idle Fusion VM, and with one whose two CPUs
+    hashed without pause. That VM's own results: 1501 right, 0 wrong.
+  - **Sleep and wake:** the kext goes on without a reload, with no VM, with an
+    idle Alpine and with a vcpu that spins through it (60 s each). Nothing in our
+    kext does this, so xnu must turn VMX on again; not looked into.
+  - Two connections made at once through QEMU's user networking: one is
+    sometimes dropped. Not seen in 8 rounds under `tcg` with no kext loaded, so
+    timing is the guess (UNVERIFIED). `tools/alpine.sh` connects again.
+  - **The four-hour run** started 2026-12-27 00:48; its result is not in yet.
+- **OPEN after metal check 1 on the laptop.**
+  - Everything above on the MacPro6,1: 12 threads, most of them idle. Put off
+    until just before the first release (maintainer, 2026-12-27).
+  - Whether the INVEPT before entry is needed. Not tried on purpose: without it
+    a guest may write to memory the host has taken back.
   - A host NMI or machine check that arrives while the guest runs.
-  - Loading a STAR with any of bits 31:0 set, which Intel calls reserved.
-    Under Fusion a guest's WRMSR of one was accepted, and so was the kext's
-    reload; the client may set one too. As with DR0, a fault in the kext would
-    be a host panic, so try the guest's WRMSR first.
+  - Standby and hibernation (the laptop enters standby after 70 min asleep).
+  - What Apple's own framework does on this CPU (the oracle run, under 10.15).
 - **How tightly `mavericks-docker` wires in Fusion's device/network model** vs.
   treating the runner as swappable — decides whether a QEMU-hvf swap is a small
   `components/` change or a deeper run-path rework. **STILL OPEN — attempted, not
