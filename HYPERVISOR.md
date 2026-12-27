@@ -686,7 +686,31 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   - Two connections made at once through QEMU's user networking: one is
     sometimes dropped. Not seen in 8 rounds under `tcg` with no kext loaded, so
     timing is the guess (UNVERIFIED). `tools/alpine.sh` connects again.
-  - **The four-hour run** started 2026-12-27 00:48; its result is not in yet.
+  - **The four-hour run failed two memory checks.** On 2026-12-27,
+    `tools/metal.sh magical-mattress climb 6c` reported 3761 correct results
+    including 359 compiles, 240 successful probes, no guest or kext warnings
+    and no interrupt-off window over 1 ms in 46,321,898 entries. After
+    shutdown, wired pages were up from 420511 to 421984 (+1473, limit 200).
+    Five zones grew at every sample (`kalloc.16`, `.64`, `.128`, `.256`
+    and `.8192`).
+  - On the laptop, `ALPINE_KARGS="$(cat ~/metal/kargs)" sh tests/ioctl-alloc.sh`
+    counted 2,739,247 QEMU ioctls including 46,720 vCPU runs in a separate
+    minute of load. DTrace saw no `kalloc_canblock` or `zalloc_canblock`
+    calls inside them. This leaves page wiring, work outside those calls
+    and the rest of the four hours unaccounted for.
+  - With the kext unloaded, a temporary copy of the endurance runner used
+    `-accel tcg -cpu max` for 20 minutes, plus time to finish the last
+    compile. `sh tests/endurance.sh report control.bUuAml` showed 22 correct
+    results (2 compiles), 20 successful probes, no zone growing in every
+    sample, and 486718 wired pages before vs. 479122 after. The control
+    completed far less work. It leaves the four-hour increase unexplained.
+  - Two separate runs of `sh tests/alpine-work.sh hvf boot disk-write net-out
+    compile` passed. DTrace from before boot through shutdown counted 276
+    page allocations and 276 frees in the kext on each run, and 25 pins and
+    25 unpins totaling 2,717,659,136 bytes each way. On the second run,
+    inside the kext's page and pin routines, DTrace counted 577 successful
+    returns each from `IOGeneralMemoryDescriptor::prepare` and `complete`,
+    with no failures. This covers those two short runs only.
 - **OPEN after metal check 1 on the laptop.**
   - Everything above on the MacPro6,1: 12 threads, most of them idle. Put off
     until just before the first release (maintainer, 2026-12-27).
