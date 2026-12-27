@@ -91,9 +91,10 @@ busy() { i=0; while [ $i -lt $(sysctl -n hw.logicalcpu) ]; do yes > /dev/null & 
 # dark one, which would go back to sleep: caffeinate stops that.
 nap() {
     say "sleep $1"
-    was=$(sysctl -n kern.waketime); n=0
+    began=$(date +%s); n=0
     sudo -n pmset relative wake 60 && sudo -n pmset sleepnow || fail "pmset"
-    until [ "$(sysctl -n kern.waketime)" != "$was" ]; do
+    # It reads 0 on the way to sleep, so a change alone is not a waking.
+    until [ "$(sysctl -n kern.waketime | sed 's/.*{ sec = \([0-9]*\),.*/\1/')" -gt $began ]; do
         sleep 2; n=$((n + 1)); [ $n -lt 90 ] || fail "it did not sleep and wake"
     done
     caffeinate -u -t 120 &
@@ -108,6 +109,8 @@ alpine_pass() { sh tests/alpine-work.sh hvf; }
 echo "rung $r on $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), $(date)"
 say "before"
 unload || fail "a kext from before does not unload"
+# The first sleep since a boot leaves the system itself holding more memory.
+[ "$r" != 7c ] || { echo "wired pages before any sleep of ours: $(wired)"; nap "with no kext"; sleep 20; }
 wired_settle || fail "wired pages never settled"
 w0=$(wired); : > $M/$r.sums; beside & work=$!
 
