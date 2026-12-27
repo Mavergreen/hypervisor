@@ -13,6 +13,7 @@ job= mine=
 trap '[ -z "$mine" ] || tools/alpine.sh kill hvf || true; [ -z "$job" ] || kill $job 2>/dev/null || true' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
+wired_settle 2>/dev/null || exit 1
 for try in 1 2 3; do
     before=$(wired)
     rc=0; tools/alpine.sh up hvf || rc=$?

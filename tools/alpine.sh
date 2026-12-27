@@ -14,7 +14,7 @@
 # go to a throwaway overlay that lasts until QEMU stops. The guest's sshd is
 # port 2222 on the loopback of the system QEMU runs on; the serial console is
 # in /private/var/tmp/hvf-alpine-run/console there.
-# ALPINE_ARGS adds QEMU arguments. ALPINE_LOCAL=1: this is the dev guest.
+# ALPINE_ARGS adds QEMU arguments. HVF_TARGET: see tools/on.sh.
 set -eu
 cd "$(dirname "$0")/.."
 D=${ALPINE_DIR:-$HOME/vm-scratch/hvf-alpine}
@@ -35,10 +35,7 @@ if [ "$accel" = tcg ]; then
     sudo= cpu=max images=$D qemu=$PWD/build/qemu-pack shim=$PWD/shim
     ssh=ssh
 else
-    if [ -n "${ALPINE_LOCAL:-}" ]; then on() { sh -c "$1"; }; else
-        # The connection's own stderr is noise about its age.
-        on() { tools/devvm.sh ssh "$1" 2>/dev/null; }
-    fi
+    on() { tools/on.sh "$1" 2>/dev/null; }
     sudo="sudo -n" cpu=host images='$HOME/alpine' qemu='$HOME/qemu' shim='$HOME/hvf/shim'
     # 10.9's own ssh (6.2p2) offers only keys that a current sshd refuses, so
     # push also takes this machine's, which needs nothing but 10.9's libraries.
@@ -75,11 +72,11 @@ case $cmd in
 push)       # only what is missing or different there
     ssh=$(command -v ssh)
     { cat "$D/SHA256SUMS"; (cd "$D" && shasum -a 256 id_ed25519); (cd "${ssh%/*}" && shasum -a 256 ssh); } |
-        tools/devvm.sh ssh 'mkdir -p alpine && cat > alpine/SHA256SUMS' 2>/dev/null
+        tools/on.sh 'mkdir -p alpine && cat > alpine/SHA256SUMS' 2>/dev/null
     for f in $(on 'cd alpine && shasum -a 256 -c SHA256SUMS 2>/dev/null' | sed -n 's/: FAILED.*//p'); do
         on "rm -f alpine/$f"
         case $f in ssh) from=$ssh ;; *) from=$D/$f ;; esac
-        tools/devvm.sh ssh "umask 077; cat > alpine/$f; case $f in ssh) chmod 700 alpine/ssh ;; esac" < "$from" 2>&1 | quiet
+        tools/on.sh "umask 077; cat > alpine/$f; case $f in ssh) chmod 700 alpine/ssh ;; esac" < "$from" 2>&1 | quiet
     done
     on 'cd alpine && shasum -a 256 -c SHA256SUMS'
     ;;

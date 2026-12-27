@@ -9,7 +9,7 @@ for after in 3 8 15; do
     LIMIT=60 tests/qemu-linux.sh 1 >/dev/null 2>&1 &
     boot=$!
     sleep "$after"
-    tools/devvm.sh ssh '
+    tools/on.sh '
         p=$(cat ~/qemu/pid)
         ps -o command= -p $p | grep -q qemu-system || { echo "FAIL: QEMU was not running"; exit 1; }
         sudo kill -9 $p; n=0

@@ -9,12 +9,12 @@
 # ~/endurance, which report copies to build/endurance first unless given DIR.
 set -u
 cd "$(dirname "$0")/.." || exit 1
-on() { tools/devvm.sh ssh "$1" 2>/dev/null; }
+on() { tools/on.sh "$1" 2>/dev/null; }
 # The dev guest's clock less this machine's, in seconds, and half the round trip.
 host_clock() {
     /usr/bin/python -c '
 import subprocess, time
-p = subprocess.Popen(["tools/devvm.sh", "ssh", "echo; read x; /usr/bin/python -c \"import time; print repr(time.time())\""],
+p = subprocess.Popen(["tools/on.sh", "echo; read x; /usr/bin/python -c \"import time; print repr(time.time())\""],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open("/dev/null", "w"))
 p.stdout.readline(); a = time.time(); p.stdin.write("\n"); p.stdin.flush()
 t = float(p.stdout.readline()); b = time.time()

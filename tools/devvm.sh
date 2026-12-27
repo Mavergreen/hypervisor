@@ -29,7 +29,7 @@ ip() {
 sshq() {
   ssh -i "$KEY" -o IdentitiesOnly=yes -o UserKnownHostsFile="$VMDIR/known_hosts" -o StrictHostKeyChecking=no \
     -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o Ciphers=aes128-ctr,aes256-ctr \
-    -o BatchMode=yes -o ConnectTimeout=10 "$GUSER@$(ip)" "$@"
+    -o WarnWeakCrypto=no -o BatchMode=yes -o ConnectTimeout=10 "$GUSER@$(ip)" "$@"
 }
 
 case ${1:-} in

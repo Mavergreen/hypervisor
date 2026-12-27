@@ -47,13 +47,13 @@ pack)
   ;;
 push)
   [ -d "$PACK" ] || { echo "run pack first" >&2; exit 1; }
-  tar cf - -C "$PACK" . | tools/devvm.sh ssh 'rm -rf qemu && mkdir qemu && tar xf - -C qemu'
+  tar cf - -C "$PACK" . | tools/on.sh 'rm -rf qemu && mkdir qemu && tar xf - -C qemu'
   ;;
 run)
   t=$2; shift 2
   args=
   for a in "$@"; do args="$args '$(printf %s "$a" | sed "s/'/'\\\\''/g")'"; done
-  tools/devvm.sh ssh "
+  tools/on.sh "
     kextstat | grep -q com.schmonz.hvf || (cd ~/hvf && make load HVF_VMX_IMPL=real >/dev/null 2>&1)
     cd ~/qemu && rm -f out err in && mkfifo in && exec 3<>in
     sudo env DYLD_FRAMEWORK_PATH=\$HOME/hvf/shim sh -c 'echo \$\$ > pid; exec ./qemu-system-x86_64 -L . \"\$@\" < in > out 2> err' qemu $args &

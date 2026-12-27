@@ -11,3 +11,11 @@ wired_check() {
     [ $wired_d -lt 1000 ] && [ $4 -lt 3 ] && return 1
     return 2
 }
+# Waits until wired pages hold still on the machine under test: in the first
+# minute after a start the system itself wires thousands more.
+wired_settle() {
+    tools/on.sh 'w() { vm_stat | awk "/Pages wired down/ { sub(/\\./, \"\", \$4); print \$4 }"; }
+        a=$(w); n=0; while [ $n -lt 18 ]; do sleep 5; b=$(w); d=$((b - a)); a=$b; n=$((n + 1))
+            [ $d -le 20 ] && [ $d -ge -20 ] && exit 0; done
+        echo "wired pages never settled"; exit 1'
+}

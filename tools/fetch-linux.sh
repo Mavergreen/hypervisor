@@ -20,5 +20,5 @@ done <<SUMS
 e0d2b6564c86a6979191387635e362b980ae948046dc0e4c85112064245adea2 vmlinuz-virt
 229a8c43670fb2bebcfa8d8970cd91db64475b96ac00e7b949f6b681ff61c878 initramfs-virt
 SUMS
-tar cf - -C "$DIR" vmlinuz-virt initramfs-virt | tools/devvm.sh ssh 'mkdir -p qemu && tar xf - -C qemu'
+tar cf - -C "$DIR" vmlinuz-virt initramfs-virt | tools/on.sh 'mkdir -p qemu && tar xf - -C qemu'
 echo "kernel and initramfs are in the guest's ~/qemu"

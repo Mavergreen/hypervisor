@@ -4,7 +4,7 @@
 # Loads an Alpine guest under hvf for MINUTES and logs what
 # tests/endurance.sh report judges to ~/endurance. BASELINE is how many idle
 # minutes come first (default 10).
-export ALPINE_LOCAL=1
+export HVF_TARGET=local
 L=$HOME/endurance A=tools/alpine.sh
 minutes=$1
 ntp=/System/Library/LaunchDaemons/org.ntp.ntpd.plist
