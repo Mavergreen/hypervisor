@@ -11,12 +11,16 @@ rc=0; sh tools/alpine.sh up hvf || rc=$?
 (while sh tools/alpine.sh ssh hvf /work/disk-write; do :; done) > /dev/null 2>&1 < /dev/null &
 sh tools/alpine.sh ssh hvf /work/compile > /dev/null 2>&1 < /dev/null &
 sleep 5
+# hvf_ioctl is static and dtrace does not see it. spec_ioctl calls it, and the
+# vcpu runs counted inside show that the window is the right one.
 sudo dtrace -q -x dynvarsize=64m -n '
-    fbt:com.schmonz.hvf:hvf_ioctl:entry { self->in = 1; @c = count(); }
-    fbt:com.schmonz.hvf:hvf_ioctl:return { self->in = 0; }
+    fbt::spec_ioctl:entry /strstr(execname, "qemu") != NULL/ { self->in = 1; @c = count(); }
+    fbt::spec_ioctl:return { self->in = 0; }
+    fbt:com.schmonz.hvf:hvf_vmx_vcpu_run:entry /self->in/ { @r = count(); }
     fbt::kalloc_canblock:entry, fbt::zalloc_canblock:entry /self->in/ { @a = count(); @w[stack(6)] = count(); }
     tick-60s { exit(0); }
-    END { printa("ioctls %@d\n", @c); printa("allocations %@d\n", @a); printa(@w); }' > $O 2>&1
-c=$(awk '$1 == "ioctls" { print $2 }' $O) a=$(awk '$1 == "allocations" { print $2 }' $O)
-[ "${c:-0}" -gt 1000 ] && [ "${a:-0}" -eq 0 ] && echo "PASS: $c ioctls in 60 s, no kalloc or zalloc inside them" ||
-    { cat $O; echo "FAIL: ${c:-no} ioctls, ${a:-0} allocations inside them"; exit 1; }
+    END { printa("ioctls %@d\n", @c); printa("runs %@d\n", @r); printa("allocations %@d\n", @a); printa(@w); }' > $O 2>&1
+n() { awk -v k=$1 '$1 == k { print $2 }' $O; }
+c=$(n ioctls) r=$(n runs) a=$(n allocations)
+[ "${r:-0}" -gt 1000 ] && [ "${a:-0}" -eq 0 ] && echo "PASS: $c ioctls in 60 s, $r of them vcpu runs, no kalloc or zalloc inside" ||
+    { cat $O; echo "FAIL: ${c:-no} ioctls, ${r:-no} runs, ${a:-0} allocations inside"; exit 1; }
