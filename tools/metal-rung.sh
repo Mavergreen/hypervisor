@@ -57,7 +57,8 @@ verify) v=$(diskutil verifyVolume / 2>&1) && echo ok || { echo "$v" | tail -5; e
 run) r=$2 ;;
 *) sed -n 2,16p "$0" >&2; exit 2 ;;
 esac
-[ "$1" = run ] || exit
+rc=$?
+[ "$1" = run ] || exit $rc
 
 cd $HOME/hvf || exit 1
 . tools/wired.sh
