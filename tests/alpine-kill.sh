@@ -19,7 +19,8 @@ for try in 1 2 3; do
     rc=0; tools/alpine.sh up hvf || rc=$?
     [ $rc -eq 3 ] || mine=1     # a guest that was there before is not ours to stop
     [ $rc -eq 0 ] || fail "it did not come up"
-    tools/alpine.sh ssh hvf /work/disk-write > /dev/null 2>&1 < /dev/null & job=$!
+    # Again and again: on a fast machine one is over before anyone looks.
+    tools/alpine.sh ssh hvf 'while /work/disk-write; do :; done' > /dev/null 2>&1 < /dev/null & job=$!
     n=0
     until size=$(tools/alpine.sh ssh hvf 'pgrep -f /work/disk-write > /dev/null && [ -s /root/w ] && wc -c < /root/w' < /dev/null); do
         n=$((n + 1)); [ $n -le 20 ] || fail "disk-write never started writing"
