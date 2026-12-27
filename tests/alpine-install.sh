@@ -67,7 +67,8 @@ END
 }
 off() { on "n=0; while $alive; do n=\$((n + 1)); [ \$n -le 120 ] || exit 1; sleep 1; done" || fail "it did not power off [$accel]"; }
 
-/opt/pkg/bin/qemu-img create -q -f qcow2 "$D/empty.qcow2" 4G
+# Not every machine under test has qemu-img; there, this comes with the set.
+[ -s "$D/empty.qcow2" ] || /opt/pkg/bin/qemu-img create -q -f qcow2 "$D/empty.qcow2" 4G
 on "cat > $R/disk.qcow2" < "$D/empty.qcow2"
 t=$(date +%s)
 boot live "-drive file=$images/$ISO,media=cdrom,readonly=on -boot d"
