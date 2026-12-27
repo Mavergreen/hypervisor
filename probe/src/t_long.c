@@ -21,9 +21,9 @@ static __thread uint64_t tls_marker;
 /* Guest memory at GPA 0: page tables at 0x1000 (PML4), 0x2000 (PDPT),
    0x3000 (PD, one 2 MiB page mapping the first 2 MiB onto itself), code at
    0x4000, data at 0x5000. */
-#define MEMSZ 0x10000
-#define CODE 0x4000ull
-#define DATA 0x5000ull
+#define MEMSZ LONG_MEM
+#define CODE LONG_CODE
+#define DATA LONG_DATA
 
 static uint64_t run_at(hv_vcpuid_t vcpu, uint64_t rip) {
     hv_vcpu_write_register(vcpu, HV_X86_RIP, rip);
@@ -72,6 +72,7 @@ void t_long(void) {
     hv_vcpu_write_msr(vcpu, 0x10, 0);
     if (!oracle) {
         static const struct { uint32_t msr; uint64_t bad; const char *what; } refuse[] = {
+            { MSR_STAR, 1, "STAR with a low bit set" },
             { MSR_LSTAR, NONCANON, "a non-canonical LSTAR" }, { MSR_CSTAR, NONCANON, "a non-canonical CSTAR" },
             { MSR_KGSBASE, NONCANON, "a non-canonical KERNEL_GS_BASE" },
             { MSR_FSBASE, NONCANON, "a non-canonical FS base" }, { MSR_GSBASE, NONCANON, "a non-canonical GS base" },
@@ -127,45 +128,6 @@ void t_long(void) {
     CHECK(OK(hv_vcpu_enable_native_msr(vcpu, MSR_LSTAR, 0)), "long: take LSTAR back");
     hv_vcpu_write_register(vcpu, HV_X86_RCX, MSR_LSTAR);
     CHECK(run_at(vcpu, CODE + 0x50) == 31, "long: and RDMSR exits again");
-
-    /* STAR's low half is reserved on Intel CPUs, but a CPU that takes it from
-       the guest has to be given it back, and the client may set it too. */
-    if (!oracle) {
-        uint64_t reason, star = (0x0008ull << 32) | 0x12345678;
-        CHECK(OK(hv_vcpu_enable_native_msr(vcpu, MSR_STAR, 1)), "long: hand STAR to the guest");
-        hv_vcpu_write_register(vcpu, HV_X86_RCX, MSR_STAR);
-        hv_vcpu_write_register(vcpu, HV_X86_RAX, star & 0xffffffff);
-        hv_vcpu_write_register(vcpu, HV_X86_RDX, star >> 32);
-        reason = run_at(vcpu, CODE + 0x70);
-        if (!quiet) printf("measured: guest WRMSR of STAR with low bits set: exit reason %llu (%s)\n",
-                           (unsigned long long)reason, reason == 12 ? "accepted" : "faulted");
-        if (reason == 12) {
-            CHECK(OK(hv_vcpu_read_msr(vcpu, MSR_STAR, &v)) && v == star,
-                  "long: the client reads the STAR the guest wrote, low half included");
-            CHECK(OK(hv_vcpu_write_msr(vcpu, MSR_STAR, star + 1)) && OK(hv_vcpu_read_msr(vcpu, MSR_STAR, &v))
-                  && v == star + 1, "long: a STAR the guest could set, the client can set too");
-            CHECK(run_at(vcpu, CODE) == 12, "long: and the vcpu enters again with it loaded");
-        }
-    }
-
-    /* Measurement, not a requirement: does the CPU take a non-canonical DR0? */
-    if (!quiet) {
-        uint64_t reason, info = 0;
-        hv_vcpu_write_register(vcpu, HV_X86_RAX, NONCANON);
-        reason = run_at(vcpu, CODE + 0x60);
-        hv_vmx_vcpu_read_vmcs(vcpu, 0x4404, &info);
-        printf("measured: guest MOV of a non-canonical value to DR0: exit reason %llu, interruption info 0x%llx (%s)\n",
-               (unsigned long long)reason, (unsigned long long)info,
-               reason == 12 ? "accepted" : "faulted");
-        /* The CPU took it, so the kext holds it and must load it again. */
-        if (reason == 12) {
-            CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_DR0, &v)) && v == NONCANON
-                  && OK(hv_vcpu_write_register(vcpu, HV_X86_DR0, NONCANON)),
-                  "long: a DR0 value the guest could set, the client can read and set too");
-            hv_vcpu_write_register(vcpu, HV_X86_RAX, 0x1000);
-            CHECK(run_at(vcpu, CODE + 0x60) == 12, "long: and the vcpu enters again with it loaded");
-        }
-    }
 
     CHECK(OK(hv_vcpu_destroy(vcpu)) && OK(hv_vm_destroy()), "long: teardown");
     munmap(mem, MEMSZ);

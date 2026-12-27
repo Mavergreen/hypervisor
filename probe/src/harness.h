@@ -55,6 +55,12 @@ void long_tables(void *mem);
    field, or ~0 if the run call itself failed. */
 uint64_t run_to_exit(hv_vcpuid_t vcpu);
 
+/* The guest program guest/long.s and its data under long_tables: guest memory
+   of LONG_MEM bytes at GPA 0. */
+#define LONG_MEM  0x10000
+#define LONG_CODE 0x4000ull
+#define LONG_DATA 0x5000ull
+
 /* One VM with one vcpu and one page of guest memory mapped RWX at gpa. */
 struct testvm { hv_vcpuid_t vcpu; void *page; uint64_t gpa; int ok; };
 int  testvm_open(struct testvm *t, uint64_t gpa);
@@ -74,6 +80,8 @@ void t_long(void);
 void t_fpu(void);
 void t_irq(void);
 void t_count(void);
+int  fresh_dump(void);           /* create, dump the VMCS, destroy; never enters */
+int  risky(const char *step);    /* values real CPUs may refuse; 2 = no such step */
 int  spin_forever(void);
 int  bad_entries(long n);
 int  kick_latency(int n);

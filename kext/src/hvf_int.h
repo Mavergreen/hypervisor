@@ -144,6 +144,7 @@ struct hvf_vm {
     lck_rw_t        *ept_lock;
 };
 
+static inline int hvf_canonical(uint64_t v) { return (uint64_t)((int64_t)(v << 16) >> 16) == v; }
 static inline uint64_t hvf_rdmsr(uint32_t msr) {
     uint32_t lo, hi;
     __asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));

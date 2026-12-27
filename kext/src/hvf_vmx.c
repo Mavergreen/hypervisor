@@ -362,8 +362,10 @@ int hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t v
     if (!slot) return 1;
     /* DR6 is loaded into the CPU's own register before entry, in the kernel
        with interrupts off, where a fault is a panic: MOV to DR6 faults on a
-       set bit above 31. DR0 to DR3 take any value (measured: a guest's MOV
-       of 1 << 63 to DR0 is accepted, and so is the kext's reload of it). */
+       set bit above 31. Under Fusion DR0 to DR3 take any value, 1 << 63
+       too; on a real CPU that is UNVERIFIED, so a client may only write back
+       a non-canonical value the guest stored there itself. */
+    if (reg >= REG_DR0 && reg <= REG_DR3 && !hvf_canonical(val) && val != *slot) return 1;
     if (reg == REG_DR6) {
         if (val >> 32) return 1;
         val = (val & DR6_WRITABLE) | DR6_FIXED1;

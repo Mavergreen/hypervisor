@@ -39,6 +39,18 @@ static void dump_initial(hv_vcpuid_t vcpu) {
     }
 }
 
+/* The first thing to do on new hardware: a VMCS, looked at, thrown away. */
+int fresh_dump(void) {
+    hv_vcpuid_t vcpu = 0;
+    if (!OK(hv_vm_create(HV_VM_DEFAULT))) { printf("FAIL: hv_vm_create\n"); return 1; }
+    int up = OK(hv_vcpu_create(&vcpu, HV_VCPU_DEFAULT));
+    if (up) dump_initial(vcpu);
+    else printf("FAIL: hv_vcpu_create\n");
+    int down = (!up || OK(hv_vcpu_destroy(vcpu))) & OK(hv_vm_destroy());
+    if (!down) printf("FAIL: teardown\n");
+    return up && down ? 0 : 1;
+}
+
 void t_skeleton(int dump) {
     hv_vcpuid_t vcpu = 0;
     uint64_t v = 0;

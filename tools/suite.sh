@@ -25,6 +25,7 @@ for try in 1 2 3; do
     rc=0; wired_check "${1:-}" "${2:-}" 100 $try || rc=$?
     case $rc in 0) break ;; 1) ;; *) echo "suite: guest memory left wired"; exit 1 ;; esac
 done
+only=$(tools/on.sh 'cd ~/hvf && sh tests/probe-only.sh' 2>/dev/null) || { echo "$only"; echo "suite: probe-only failed"; exit 1; }
 no_warnings
 tools/on.sh 'cd ~/hvf && sh tests/count-unload.sh' 2>/dev/null | grep -q '^PASS' || { echo "suite: count-unload failed"; exit 1; }
 # Last, because it puts lines in the kernel log on purpose.

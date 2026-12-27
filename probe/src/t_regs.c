@@ -63,6 +63,12 @@ void t_regs(void) {
         CHECK(!OK(hv_vcpu_write_register(t.vcpu, HV_X86_DR6, 1ull << 32)),
               "regs: a DR6 value the CPU would fault on is refused");
     }
+    for (int i = 0; !oracle && i < 4; i++) {
+        hv_x86_reg_t r = (hv_x86_reg_t)(HV_X86_DR0 + i);
+        snprintf(msg, sizeof msg, "regs: a non-canonical DR%d is refused and changes nothing", i);
+        CHECK(hv_vcpu_write_register(t.vcpu, r, 1ull << 63) == HV_BAD_ARGUMENT
+              && OK(hv_vcpu_read_register(t.vcpu, r, &v)) && v == 0x17000u + 0x1000u * i, msg);
+    }
     testvm_close(&t);
 
     /* Debug registers are the guest's own: no exit, and the host's are

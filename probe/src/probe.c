@@ -31,37 +31,60 @@ static int rawcaps(void) {
     return 0;
 }
 
-/* hvf_probe [--dump] [--oracle] [N]: run the whole create, run, destroy sequence N times
-   (default 1), stopping at the first failure. */
+static void skeleton(void) { t_skeleton(0); }
+static const struct { const char *name; void (*run)(void); } tests[] = {
+    { "skeleton", skeleton }, { "prot32", t_prot32 }, { "regs", t_regs }, { "long", t_long },
+    { "fpu", t_fpu }, { "irq", t_irq }, { "kick", t_kick }, { "mem", t_mem }, { "count", t_count },
+};
+#define NTESTS (sizeof tests / sizeof tests[0])
+
+static int usage(void) {
+    fprintf(stderr, "usage: hvf_probe [--dump] [--oracle] [--only TEST] [N]\n"
+                    "       hvf_probe --fresh-dump | --rawcaps | --risky STEP\ntests:");
+    for (unsigned i = 0; i < NTESTS; i++) fprintf(stderr, " %s", tests[i].name);
+    fprintf(stderr, "\nrisky steps: star-guest dr-guest star-kext dr-kext\n");
+    return 2;
+}
+
+/* Runs the whole create, run, destroy sequence N times (default 1), or one
+   test of it, stopping at the first failure. */
 int main(int argc, char **argv) {
-    int dump = 0, spin = 0;
+    int dump = 0, spin = 0, only = -1;
     long n = 1, done = 0;
+    char *end;
     probe_path = argv[0];
     for (int i = 1; i < argc; i++) {
+        const char *arg = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(argv[i], "--rawcaps")) return rawcaps();
         /* For t_skeleton: another process has the device open. */
         else if (!strcmp(argv[i], "--expect-busy")) return hv_vm_create(HV_VM_DEFAULT) == HV_BUSY ? 0 : 1;
-        else if (!strcmp(argv[i], "--bad-entries") && i + 1 < argc)
-            return bad_entries(strtol(argv[i + 1], NULL, 10));
-        else if (!strcmp(argv[i], "--kick-latency") && i + 1 < argc)
-            return kick_latency(atoi(argv[i + 1]));
+        else if (!strcmp(argv[i], "--bad-entries") && arg) return bad_entries(strtol(arg, NULL, 10));
+        else if (!strcmp(argv[i], "--kick-latency") && arg) return kick_latency(atoi(arg));
+        else if (!strcmp(argv[i], "--fresh-dump")) return fresh_dump();
+        else if (!strcmp(argv[i], "--risky") && arg) { int rc = risky(arg); return rc == 2 ? usage() : rc; }
+        else if (!strcmp(argv[i], "--only") && arg) {
+            for (unsigned t = 0; t < NTESTS; t++) if (!strcmp(arg, tests[t].name)) only = (int)t;
+            if (only < 0) return usage();
+            i++;
+        }
         else if (!strcmp(argv[i], "--dump")) dump = 1;
         else if (!strcmp(argv[i], "--spin")) spin = 1;
         else if (!strcmp(argv[i], "--oracle")) oracle = 1;
-        else n = strtol(argv[i], NULL, 10);
+        else { n = strtol(argv[i], &end, 10); if (*end || n < 1) return usage(); }
     }
-    if (n < 1) { fprintf(stderr, "usage: hvf_probe [--dump] [--oracle] [N]\n"); return 2; }
     /* The mock reports 0x4d4f434b ("MOCK") as allowed-1; hardware never does. */
     uint64_t cap = 0;
     mock = OK(hv_vmx_read_capability(HV_VMX_CAP_PINBASED, &cap)) && (cap >> 32) == 0x4d4f434b;
     if (mock) printf("mock kext: checking the call protocol only\n");
+    if (mock && only > 0) { fprintf(stderr, "the mock cannot run a guest\n"); return 1; }
     if (spin) return spin_forever();
     soak = n > 1;
     for (done = 0; done < n && !failures; done++) {
         quiet = done > 0;
         alarm(60);                  /* a test that hangs fails by signal */
+        if (only > 0) { tests[only].run(); continue; }
         t_skeleton(dump && done == 0);
-        if (mock) continue;         /* the mock cannot run a guest */
+        if (mock || only == 0) continue;    /* the mock cannot run a guest */
         t_prot32();
         t_kick();
         if (n <= 100 || done % 10 == 0) t_mem();    /* wires 256 MiB: slow */
@@ -72,7 +95,7 @@ int main(int argc, char **argv) {
         t_count();
     }
     if (failures) printf("\n%d FAILURE(S) in iteration %ld of %ld\n", failures, done, n);
-    else if (n > 1) printf("\nALL PASS (%ld iterations%s)\n", n, n > 100 ? ", memory test on every tenth" : "");
+    else if (n > 1) printf("\nALL PASS (%ld iterations%s)\n", n, n > 100 && only < 0 ? ", memory test on every tenth" : "");
     else printf("\nALL PASS\n");
     return failures ? 1 : 0;
 }

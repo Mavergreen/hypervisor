@@ -34,8 +34,6 @@ static uint32_t msr_field(uint32_t msr) {
     default:               return 0;
     }
 }
-static int canonical(uint64_t v) { return (uint64_t)((int64_t)(v << 16) >> 16) == v; }
-
 /* Whether the CPU would take this value in WRMSR. The swapped MSRs are
    written in the kernel with interrupts off, where a fault is a panic; the
    rest would fail the VM entry. */
@@ -43,12 +41,12 @@ static int msr_value_ok(uint32_t msr, uint64_t v) {
     switch (msr) {
     case MSR_LSTAR: case MSR_CSTAR: case MSR_KERNEL_GS_BASE:
     case MSR_FS_BASE: case MSR_GS_BASE: case MSR_SYSENTER_ESP: case MSR_SYSENTER_EIP:
-        return canonical(v);
+        return hvf_canonical(v);
     case MSR_STAR:
-        /* The low half is reserved on Intel CPUs, but a guest's WRMSR of
-           bits there was accepted (measured under Fusion), and so was the
-           kext's reload of them. */
-        return 1;
+        /* The low half is reserved on Intel CPUs. Under Fusion a guest's
+           WRMSR of bits there was accepted, and so was the kext's reload;
+           on a real CPU that is UNVERIFIED, so no client may start it. */
+        return !(uint32_t)v;
     case MSR_FMASK: case MSR_TSC_AUX: case MSR_SYSENTER_CS:
         return !(v >> 32);
     case MSR_EFER:
@@ -112,7 +110,9 @@ int hvf_vmx_msr_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t v
     struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);
     int i = sw_index(msr);
     uint32_t field = msr_field(msr);
-    if (!v || !msr_value_ok(msr, val)) return 1;
+    if (!v) return 1;
+    /* What the guest stored itself, a client may write back as it read it. */
+    if (!msr_value_ok(msr, val) && !(i >= 0 && val == v->msr_guest[i])) return 1;
     if (i >= 0) { v->msr_guest[i] = val; return 0; }
     if (field) return hvf_vmx_vmcs_write(vm, vcpu, field, val);
     /* Takes effect if the client turns TSC offsetting on. */
