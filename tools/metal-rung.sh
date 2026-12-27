@@ -88,6 +88,9 @@ judged_itself() { t0=$(date +%s); "$@"; rc=$?; echo "$t0 $(date +%s)" >> $M/$r.e
 busy() { i=0; while [ $i -lt $(sysctl -n hw.logicalcpu) ]; do yes > /dev/null & loads="$loads $!"; i=$((i + 1)); done; }
 alpine_pass() { sh tests/alpine-work.sh hvf; }
 
+# Kernel arguments for Alpine on this machine, if it needs its own.
+[ ! -e $M/kargs ] || export ALPINE_KARGS="$(cat $M/kargs)"
+: > $M/activity
 echo "rung $r on $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), $(date)"
 say "before"
 unload || fail "a kext from before does not unload"

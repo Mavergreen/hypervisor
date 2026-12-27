@@ -15,6 +15,10 @@ fail() { echo "FAIL $1: $2"; bad=$((bad + 1)); }
 pinned() { awk -v n="$1" '$2 == n { print $1 }' alpine/pins; }
 # judge NAME STATUS OUTPUT SECONDS: does the output hold exactly the one right line?
 judge() {
+    b=$bad; judge_it "$@"
+    if [ $b -eq $bad ]; then activity end $1 $4 ok; else activity end $1 $4 FAIL; fi
+}
+judge_it() {
     if [ $2 -eq 142 ]; then fail $1 "no answer within $4 s"; return; fi
     if [ $2 -ne 0 ]; then fail $1 "exit status $2: $(echo "$3" | tail -3)"; return; fi
     case $1,$3 in net-real,"SKIP net-real "*)
@@ -31,9 +35,12 @@ judge() {
     else echo "ok $1 ($4 s)"; fi
 }
 timed() { perl tools/timed.pl "$@"; }
+# For tools/watch.sh, where there is a ~/metal: what is going on now.
+activity() { tools/alpine.sh on $accel "[ ! -d \$HOME/metal ] || echo \"\$(date +%T) $*\" >> \$HOME/metal/activity" || true; }
 # work NAME LIMIT [ARGS]: run /work/NAME in the guest and judge it.
 work() {
     n=$1 l=${LIMIT:-$2}; shift 2
+    activity start $n
     t=$(date +%s) rc=0
     out=$(timed $l tools/alpine.sh ssh $accel "$WORK/$n $*" < /dev/null 2>&1) || rc=$?
     [ $rc -eq 142 ] || l=$(($(date +%s) - t))
@@ -108,6 +115,7 @@ www= mine=
 trap 'if [ -n "$www" ]; then tools/alpine.sh on $accel "kill \$(cat $R/www.pid)" || true; fi
       [ -z "$mine" ] || tools/alpine.sh kill $accel || true' EXIT
 trap 'exit 1' INT TERM
+activity start boot
 rc=0; tools/alpine.sh up $accel || rc=$?
 [ $rc -eq 3 ] || mine=1     # a guest that was there before is not ours to stop
 [ $rc -eq 0 ] || { fail boot "it did not come up"; finish; }
@@ -119,6 +127,7 @@ if want disk-reread; then
 fi
 if want net-in; then    # 8 MiB in through the forwarded port
     if [ $accel = tcg ]; then f=$D/big.bin; else f='$HOME/alpine/big.bin'; fi
+    activity start net-in
     t=$(date +%s) rc=0
     out=$(timed 900 tools/alpine.sh send $accel "head -c 8388608 $f" \
         'a=$(sha256sum) && echo "RESULT net-in ${a%% *}"' 2>&1 < /dev/null) || rc=$?

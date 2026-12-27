@@ -3,6 +3,7 @@
 # Builds the test system, an installed Alpine Linux, under QEMU's software
 # emulation in $ALPINE_DIR (default ~/vm-scratch/hvf-alpine):
 #   root.qcow2 data.img big.bin   the disks and the file to fetch
+#   vmlinuz-virt initramfs-virt cmdline   the root disk's own, for ALPINE_KARGS
 #   SHA256SUMS packages           their hashes; the exact packages installed
 #   id_ed25519                    logs in as root
 # Does nothing if they are there, intact and made from these same inputs.
@@ -11,7 +12,7 @@ cd "$(dirname "$0")/.."
 top=$PWD
 D=${ALPINE_DIR:-$HOME/vm-scratch/hvf-alpine}
 mkdir -p "$D"
-inputs=$(cat alpine/pins alpine/answers alpine/live.sh alpine/work/*.sh tools/alpine-image.sh tools/www.py | shasum -a 256 | cut -c1-64)
+inputs=$(cat alpine/pins alpine/answers alpine/live.sh alpine/work/*.sh tools/alpine-image.sh tools/alpine-kernel.sh tools/www.py | shasum -a 256 | cut -c1-64)
 if [ "${1:-}" != --force ] && [ "$(cat "$D/inputs" 2>/dev/null)" = "$inputs" ] &&
     (cd "$D" && shasum -s -a 256 -c SHA256SUMS) 2>/dev/null; then
     echo "up to date"; exit 0
@@ -79,6 +80,6 @@ tr -d '\r' < "$W/out" | sed -n 's/^PKG //p' > "$D/packages"
 /opt/pkg/bin/qemu-img convert -O qcow2 "$W/root.qcow2" "$D/root.qcow2.part"
 chmod 444 "$D/root.qcow2.part" "$D/data.img" "$D/big.bin"
 mv -f "$D/root.qcow2.part" "$D/root.qcow2"
-(cd "$D" && shasum -a 256 root.qcow2 data.img big.bin > SHA256SUMS)
+tools/alpine-kernel.sh tcg      # writes SHA256SUMS too
 echo "$inputs" > "$D/inputs"
 echo "built: root.qcow2 $(du -m "$D/root.qcow2" | cut -f1) MB, $(wc -l < "$D/packages" | tr -d ' ') packages"

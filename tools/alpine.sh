@@ -15,6 +15,9 @@
 # port 2222 on the loopback of the system QEMU runs on; the serial console is
 # in /private/var/tmp/hvf-alpine-run/console there.
 # ALPINE_ARGS adds QEMU arguments. HVF_TARGET: see tools/on.sh.
+# ALPINE_KARGS, if set, even to nothing: boot the image's own kernel directly,
+# with the image's arguments less tsc_early_khz (that is one machine's TSC),
+# plus these; -NAME takes NAME out. The image is not changed.
 set -eu
 cd "$(dirname "$0")/.."
 D=${ALPINE_DIR:-$HOME/vm-scratch/hvf-alpine}
@@ -27,7 +30,7 @@ case $cmd in
 push) accel=hvf ;;
 up|reboot|ssh|send|down|kill|on)
     case $accel in tcg|hvf) shift 2 ;; *) die "ACCEL must be tcg or hvf" ;; esac ;;
-*) sed -n 2,18p "$0" >&2; exit 2 ;;
+*) sed -n 2,21p "$0" >&2; exit 2 ;;
 esac
 
 if [ "$accel" = tcg ]; then
@@ -81,6 +84,15 @@ push)       # only what is missing or different there
     on 'cd alpine && shasum -a 256 -c SHA256SUMS'
     ;;
 up)
+    direct=
+    if [ -n "${ALPINE_KARGS+set}" ]; then
+        k=$(on "cat $images/cmdline") || die "no cmdline beside the image; tools/alpine-kernel.sh makes it"
+        drop=" tsc_early_khz " more=
+        for w in $ALPINE_KARGS; do case $w in -*) drop="$drop${w#-} " ;; *) more="$more $w" ;; esac; done
+        keep=
+        for w in $k; do case $drop in *" ${w%%=*} "*) ;; *) keep="$keep $w" ;; esac; done
+        direct="-kernel $images/vmlinuz-virt -initrd $images/initramfs-virt -append '${keep# }$more'"
+    fi
     if on "$alive"; then echo "alpine: a QEMU from an earlier up is running, pid $(on "cat $R/pid0") [$accel]" >&2; exit 3; fi
     if on 'nc -z 127.0.0.1 2222 >/dev/null 2>&1'; then echo "alpine: port 2222 is taken [$accel]" >&2; exit 3; fi
     [ $accel = tcg ] || on 'kextstat | grep -q com.schmonz.hvf ||
@@ -92,7 +104,7 @@ up)
         -drive file=$images/root.qcow2,if=virtio,format=qcow2,snapshot=on \
         -drive file=$images/data.img,if=virtio,format=raw,readonly=on \
         -netdev user,id=n,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n,romfile= \
-        ${ALPINE_ARGS:-} > $R/out 2> $R/err < /dev/null &
+        $direct ${ALPINE_ARGS:-} > $R/out 2> $R/err < /dev/null &
         n=0; until [ -s $R/pid ] || [ \$n -ge 20 ]; do sleep 1; n=\$((n + 1)); done
         $sudo cat $R/pid > $R/pid0"      # QEMU removes its own pid file before it has ended
     on "$alive" || { on "cat $R/err" >&2 || true; die "QEMU did not start [$accel]"; }
