@@ -14,16 +14,17 @@ try() {         # loads directly, says whether it stayed, unloads
     if kextstat | grep -q com.schmonz.hvf; then echo loaded; else echo refused; fi
     sudo kextunload -b com.schmonz.hvf > /dev/null 2>&1
 }
-refusals() { sudo dmesg | grep -c 'hvf: this machine is not opened'; }
+# The log is a 16 KB ring: a count of its lines need not grow.
+last_line() { sudo dmesg | grep '^hvf: ' | tail -1 | cut -c1-31; }
 trap 'sudo rm -rf $F /tmp/hvf-lock /tmp/hvf-lock-file; make unload load HVF_VMX_IMPL=real > /dev/null 2>&1' EXIT
 sudo kextunload -b com.schmonz.hvf 2> /dev/null
 model=$(sysctl -n hw.model)
 
 make kext HVF_VMX_IMPL=real HVF_LOCK_TEST=1 > /dev/null 2>&1 || { echo "FAIL: build"; exit 1; }
 put
-r=$(refusals)
+ok "the log ends with something else" yes "$([ "$(last_line)" != "hvf: this machine is not opened" ] && echo yes)"
 ok "no file" refused "$(try)"
-ok "the reason is logged" yes "$([ "$(refusals)" -gt "$r" ] && echo yes)"
+ok "the reason is logged" "hvf: this machine is not opened " "$(last_line) "
 echo Other1,1 | sudo tee $F > /dev/null;            ok "another model" refused "$(try)"
 printf '%sx' "$model" | sudo tee $F > /dev/null;    ok "a longer name" refused "$(try)"
 printf '%s' "$model" | cut -c1-5 | sudo tee $F > /dev/null; ok "a shorter name" refused "$(try)"
