@@ -1,11 +1,14 @@
 #!/bin/sh
 # usage: tests/qemu-kill.sh   (on the host)
 # QEMU killed with SIGKILL in the middle of a Linux boot, at three different
-# points: each time the process must go, the kext must unload and load again,
+# points of it, wherever those fall on this machine: each time the process must go, the kext must unload and load again,
 # and the next boot must reach its shell.
 set -eu
 cd "$(dirname "$0")/.."
-for after in 3 8 15; do
+t=$(tests/qemu-linux.sh 1 | sed -n 's/^PASS: .*matched after \([0-9]*\) s.*/\1/p')
+[ -n "$t" ] || { echo "FAIL: no boot to measure"; exit 1; }
+echo "a boot takes $t s"
+for after in $(awk -v t="$t" 'BEGIN { print 0.2 * t, 0.4 * t, 0.7 * t }'); do
     LIMIT=60 tests/qemu-linux.sh 1 >/dev/null 2>&1 &
     boot=$!
     sleep "$after"
