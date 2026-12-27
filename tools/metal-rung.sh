@@ -1,0 +1,174 @@
+#!/bin/sh
+# Runs on the machine under test; tools/metal.sh sends it there on stdin, or
+# starts the copy in ~/hvf. usage: sh -s VERB ARGS
+#   state            what the runner needs to know, as key=value lines
+#   canary           2 GB written beforehand, read from the disk: ok, damaged, none
+#   unlocked         may the real kext be loaded here?
+#   start RUNG       runs a rung, detached; its output is ~/metal/RUNG.out
+#   since RUNG N     "SESSION RUNNING", then that output from byte N on
+#   warnings RUNG    what the kext logged since the rung began, but for its
+#                    load lines and what a test caused on purpose
+#   panic NAME       prints that panic report
+#   verify           checks the system volume
+#   run RUNG         the rung itself: "STEP name" before each step, at the end
+#                    "RUNG PASS" or "RUNG FAIL: why"
+M=${HOME:?}/metal REPORTS=/Library/Logs/DiagnosticReports
+export HVF_TARGET=local
+yes_if() { if "$@" > /dev/null 2>&1; then echo yes; else echo no; fi; }
+virtual() { sysctl -n machdep.cpu.features | tr ' ' '\n' | grep -qx VMM; }
+mkdir -p "$M"
+
+case ${1:-} in
+state)
+    echo "session=$(sysctl -n kern.bootsessionuuid)"
+    echo "model=$(sysctl -n hw.model)"
+    # An automount that nobody has touched is a map, not a volume of type nfs.
+    echo "nfs=$(mount | awk '/\(nfs/ { print $3 }' | tr '\n' ' ' | sed 's/ $//')"
+    echo "disk0s4=$(yes_if sh -c 'mount | grep -q "^/dev/disk0s4 "')"
+    echo "fusion=$(yes_if sh -c 'kextstat | grep -q com.vmware.kext.vmx86')"
+    echo "vm=$(yes_if sh -c 'ps -axo comm | grep -v grep | grep -Eq "vmware-vmx|VBoxHeadless|VirtualBoxVM"')"
+    echo "qemu=$(yes_if sh -c 'ps -axo comm | grep -v grep | grep -q qemu-system')"
+    if pmset -g ps | grep -q "AC Power"; then echo power=AC; else echo power=battery; fi
+    ls $REPORTS 2> /dev/null | sed -n 's/^\(.*\.panic\)$/panic=\1/p' ;;
+canary)
+    [ -s $M/canary ] && [ -s $M/canary.sum ] || { echo none; exit 1; }
+    sudo -n purge
+    if [ "$(shasum -a 256 < $M/canary)" = "$(cat $M/canary.sum)" ]; then echo ok; else echo damaged; exit 1; fi ;;
+unlocked) sh $HOME/hvf/tools/unlocked.sh 2>&1 ;;
+start)
+    r=$2
+    : > $M/$r.out; : > $M/$r.expected; date +%s > $M/$r.began
+    nohup sh $HOME/hvf/tools/metal-rung.sh run $r > /dev/null 2>&1 < /dev/null &
+    echo $! > $M/$r.pid ;;
+since)
+    # Looked at before the output is read: what ended has written everything.
+    r=$2 running=no
+    kill -0 $(cat $M/$r.pid 2> /dev/null) 2> /dev/null && running=yes
+    echo "$(sysctl -n kern.bootsessionuuid) $running"
+    tail -c +$(($3 + 1)) $M/$r.out ;;
+warnings)
+    sudo -n syslog -F '$((Time)(sec)) $Message' -k Sender kernel -k Message S 'hvf:' -k Time ge $(cat $M/$2.began) |
+        awk -v f=$M/$2.expected 'BEGIN { while ((getline l < f) > 0) { split(l, a, " "); n++; from[n] = a[1]; to[n] = a[2] } }
+            { t = $1; sub(/^[^ ]* /, "") }
+            /hvf: loaded/ || /hvf: unloaded/ { next }
+            { for (i = 1; i <= n; i++) if (t >= from[i] && t <= to[i]) next; print }' ;;
+panic) cat "$REPORTS/$(basename "$2")" ;;
+verify) v=$(diskutil verifyVolume / 2>&1) && echo ok || { echo "$v" | tail -5; exit 1; } ;;
+run) r=$2 ;;
+*) sed -n 2,16p "$0" >&2; exit 2 ;;
+esac
+[ "$1" = run ] || exit
+
+cd $HOME/hvf || exit 1
+. tools/wired.sh
+exec > $M/$r.out 2>&1
+P="sudo -n ./probe/hvf_probe" K=/tmp/hvf-load/hvf.kext work= loads=
+if virtual; then soak=300 long=${METAL_LONG:-20}; else soak=10000 long=${METAL_LONG:-240}; fi
+
+# To the platter: a reset must not take the name of the step with it.
+flush() { /usr/bin/python -c 'import fcntl, sys; fcntl.fcntl(open(sys.argv[1], "a"), 51)' $M/$r.out; }
+stop() { [ -z "$work$loads" ] || kill $work $loads 2> /dev/null; work= loads=; }
+fail() { stop; echo "RUNG FAIL: $*"; flush; exit 1; }
+trap 'fail "interrupted"' INT TERM HUP
+say() { echo "STEP $*"; flush; }
+step() { what=$1; shift; say "$what"; "$@" || fail "$what"; }
+loaded() { kextstat | grep -q com.schmonz.hvf; }
+load() { loaded || make load HVF_VMX_IMPL=real > $M/load.out 2>&1 || { tail -5 $M/load.out; return 1; }; }
+unload() { ! loaded || { sudo -n kextunload -b com.schmonz.hvf && ! loaded; }; }
+wired() { vm_stat | awk '/Pages wired down/ { sub(/\./, "", $4); print $4 }'; }
+probe() { $P "$@" > $M/probe.out 2>&1; rc=$?; grep -v '^PASS' $M/probe.out | grep .; return $rc; }
+# Another process's floating point, beside everything the rung does.
+sums() { awk 'BEGIN { for (i = 1; i < 200000; i++) { s += sin(i) * sqrt(i); t = t * 0.999 + s / i } printf "%.17g %.17g\n", s, t }'; }
+beside() {
+    ref=$(sums)
+    while :; do if [ "$(sums)" = "$ref" ]; then echo right; else echo wrong; fi; sleep 2; done >> $M/$r.sums
+}
+# What a test puts in the log on purpose, or judges itself, is not the runner's.
+judged_itself() { t0=$(date +%s); "$@"; rc=$?; echo "$t0 $(date +%s)" >> $M/$r.expected; return $rc; }
+busy() { i=0; while [ $i -lt $(sysctl -n hw.logicalcpu) ]; do yes > /dev/null & loads="$loads $!"; i=$((i + 1)); done; }
+alpine_pass() { sh tests/alpine-work.sh hvf; }
+
+echo "rung $r on $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), $(date)"
+say "before"
+unload || fail "a kext from before does not unload"
+wired_settle || fail "wired pages never settled"
+w0=$(wired); : > $M/$r.sums; beside & work=$!
+
+case $r in
+1)
+    step "first load" load
+    step "first unload" unload
+    i=1; while [ $i -le 50 ]; do
+        say "load and unload $i"
+        sudo -n kextload $K && loaded || fail "load $i"
+        unload || fail "unload $i"
+        i=$((i + 1))
+    done
+    step "load" load
+    step "raw capabilities" $P --rawcaps
+    step "a new VMCS, never entered" $P --fresh-dump ;;
+2)
+    step "load" load
+    for t in skeleton prot32 regs long fpu irq kick mem count; do step "probe $t" probe --only $t; done ;;
+3a)
+    step "load" load
+    for t in star dr; do step "the guest stores a doubtful $t" $P --risky $t-guest; done ;;
+3b)
+    step "load" load
+    for t in star dr; do
+        if grep -q "^$t-guest: .*: accepted" $M/3a.out; then step "the kext loads a doubtful $t" $P --risky $t-kext
+        elif grep -q "^$t-guest: .*: faulted" $M/3a.out; then say "skipped: no guest can store a doubtful $t here"
+        else fail "3a.out does not say what became of $t"; fi
+    done ;;
+4)
+    step "load" load
+    step "the probe 100 times" probe 100
+    step "the probe $soak times" sh tests/fpu-soak.sh $soak
+    busy
+    step "the probe $soak times, every CPU busy" sh tests/fpu-soak.sh $soak
+    kill $loads; loads= ;;
+5)
+    step "the suite" judged_itself sh tools/suite.sh
+    step "load" load
+    step "a client killed in the guest" sh tests/kill-running.sh ;;
+6a)
+    step "the firmware's banner" sh tests/qemu-banner.sh
+    step "Linux, 20 times" sh tests/qemu-linux.sh 20
+    step "QEMU killed during a boot" sh tests/qemu-kill.sh ;;
+6b)
+    for i in 1 2 3 4 5; do step "Alpine's workloads, pass $i" alpine_pass; done
+    step "Alpine's installer" env ALPINE_DIR=$HOME/alpine sh tests/alpine-install.sh hvf
+    step "QEMU killed during a disk write" sh tests/alpine-kill.sh ;;
+6c)
+    step "endurance, $long minutes" sh tests/endurance.sh start $long
+    while kill -0 $(cat $HOME/endurance/running 2> /dev/null) 2> /dev/null; do
+        sleep 60; echo "$(date +%T) $(wc -l < $HOME/endurance/results.log 2> /dev/null | tr -d ' ') results"
+    done
+    say "the report"
+    if ! sh tests/endurance.sh report > $M/report 2>&1; then
+        cat $M/report
+        [ "$(grep '^FAIL' $M/report | cut -d: -f2)" = " zones" ] || fail "the report"
+        # Zones alone: is it the kext? Counted, not guessed.
+        step "allocations inside the kext" sh tests/ioctl-alloc.sh
+    else cat $M/report; fi ;;
+7a|7b)
+    step "load" load
+    step "the probe 100 times" probe 100
+    step "Alpine's workloads" alpine_pass
+    step "load again" load
+    step "the probe after it" probe ;;
+*) fail "no rung $r" ;;
+esac
+
+step "unload" unload
+stop
+say "after"
+right=$(grep -c right $M/$r.sums) wrong=$(grep -c wrong $M/$r.sums)
+echo "$right floating-point results beside it right, $wrong wrong"
+[ $wrong -eq 0 ] && [ $right -ge 1 ] || fail "another process's floating point"
+wired_settle || fail "wired pages never settled"
+w1=$(wired); echo "wired pages: $w0 before, $w1 after"
+# The tests inside have tighter limits. This is for what they cannot see.
+[ $((w1 - w0)) -le ${METAL_WIRED:-2000} ] || fail "wired pages went from $w0 to $w1"
+echo "RUNG PASS"
+flush
