@@ -1,4 +1,6 @@
 #include <IOKit/IOLib.h>
+#include <IOKit/IORegistryEntry.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include "hvf_mem.h"
@@ -53,4 +55,20 @@ void hvf_user_unpin(struct hvf_pin *pin) {
     md->complete();
     md->release();
     pin->md = 0;
+}
+
+extern "C" size_t hvf_model_name(char *name, size_t size) {
+    size_t n = 0;
+    IORegistryEntry *root = IORegistryEntry::fromPath("/", gIODTPlane);
+    if (!root) return 0;
+    OSObject *o = root->copyProperty("model");
+    OSData *d = OSDynamicCast(OSData, o);
+    if (d && d->getLength() > 0 && d->getLength() <= size) {
+        const char *s = (const char *)d->getBytesNoCopy();
+        n = strnlen(s, d->getLength());
+        if (n < size) { memcpy(name, s, n); name[n] = 0; } else n = 0;
+    }
+    if (o) o->release();
+    root->release();
+    return n;
 }

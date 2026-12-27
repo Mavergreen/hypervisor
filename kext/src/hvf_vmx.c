@@ -1,3 +1,4 @@
+#include "hvf_lock.h"
 #include "hvf_int.h"
 
 /* A VMCS may be current on one CPU only, and another hypervisor kext may have
@@ -25,6 +26,7 @@ void hvf_vmcs_leave(struct hvf_vcpu *v) {
 static lck_grp_t *hvf_grp;
 
 int hvf_vmx_global_init(void) {
+    if (!hvf_lock_open()) return 1;     /* before anything touches VMX */
     hvf_grp = lck_grp_alloc_init("hvf.vm", LCK_GRP_ATTR_NULL);
     if (!hvf_grp) return 1;
     if (host_vmxon(FALSE) != VMX_OK) { lck_grp_free(hvf_grp); hvf_grp = NULL; return 1; }

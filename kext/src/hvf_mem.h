@@ -1,6 +1,7 @@
 #ifndef HVF_MEM_H
 #define HVF_MEM_H
 #include <stdint.h>
+#include <sys/types.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,8 @@ int      hvf_user_pin(struct hvf_pin *pin, void *task, uint64_t uva, uint64_t si
 uint64_t hvf_user_pin_phys(struct hvf_pin *pin, uint64_t off, uint64_t *len);
 void     hvf_user_unpin(struct hvf_pin *pin);
 
+/* This machine's model (sysctl hw.model) as a string; its length, or 0. */
+size_t hvf_model_name(char *name, size_t size);
 #ifdef __cplusplus
 }
 #endif

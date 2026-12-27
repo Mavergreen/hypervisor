@@ -9,11 +9,16 @@ KFLAGS = -Wall -Wextra -std=gnu99 -O0 -g $(ARCH) \
 	-DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT \
 	-I$(KROOT)/Headers -I$(KROOT)/PrivateHeaders -Isrc -I../common
 
+# For tests/lock-test.sh: a virtual machine counts as a real one.
+ifdef HVF_LOCK_TEST
+KFLAGS += -DHVF_LOCK_TEST
+endif
+
 BUNDLE = hvf.kext
 EXEC = $(BUNDLE)/Contents/MacOS/hvf
 
 ifeq ($(HVF_VMX_IMPL),real)
-VMX_SRC = src/hvf_vmx.c src/hvf_ctl.c src/hvf_run.c src/hvf_msr.c src/hvf_fpu.c src/hvf_ept.c
+VMX_SRC = src/hvf_vmx.c src/hvf_ctl.c src/hvf_run.c src/hvf_msr.c src/hvf_fpu.c src/hvf_ept.c src/hvf_lock.c
 VMX_OBJ = hvf_mem.o
 else
 VMX_SRC = src/hvf_vmx_mock.c

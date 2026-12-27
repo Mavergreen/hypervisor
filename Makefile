@@ -1,4 +1,4 @@
-.PHONY: all shim kext probe load unload test clean install-framework
+.PHONY: may-load all shim kext probe load unload test clean install-framework
 
 # HVF_VMX_IMPL selects the kext's VMX core: mock or real.
 HVF_VMX_IMPL ?= mock
@@ -16,7 +16,10 @@ probe: shim
 
 # kextutil wants a root-owned bundle. Load a copy, so the build tree stays ours.
 LOADDIR = /tmp/hvf-load
-load: kext
+may-load:
+	@[ $(HVF_VMX_IMPL) != real ] || sh tools/unlocked.sh
+
+load: may-load kext
 	sudo rm -rf $(LOADDIR)
 	sudo mkdir -p $(LOADDIR)
 	sudo cp -R kext/hvf.kext $(LOADDIR)/
