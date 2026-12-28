@@ -416,8 +416,36 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     installed 11.1.3nb4 was built some other way; that is a pkgsrc matter.
   - The stub was removed from `/Library/Frameworks` afterwards, so an ordinary
     QEMU rebuild does not pick up HVF by accident (meson enables it on sight).
-- **What does Apple's HVF report and preset on Ivy Bridge?** OPEN. Needs the
-  oracle run on the i7-3720QM under 10.10–10.15.
+- **Apple HVF on the same i7-3720QM, 2026-12-27.** On Catalina
+  (`sw_vers` reported 10.15.8, 19H2036), the unsigned Mavericks probe ran
+  as a regular user. `DYLD_PRINT_LIBRARIES=1 ./probe --oracle --fresh-dump`
+  showed the framework under `/System/Library/Frameworks`. The first dump
+  and 100 more were byte-identical. Compare
+  `diff -u probe/dumps/ivy-bridge-{hvf-10.9.5,apple-19H2036}.txt`.
+  The Mavericks file is the cap and vmcs lines from laptop rung 1.
+  - Four of five capability values differ. Only ENTRY matches. Seven of
+    60 VMCS fields differ. Our fresh reads were all zero. Apple's five
+    controls, CR0 mask and guest IA32_DEBUGCTL were nonzero. Secondary
+    controls read 0xa2, including unrestricted guest (bit 7).
+  - **The full comparison did not pass.** Both `./probe --oracle` and
+    `./probe --oracle 100` hit the 60 s alarm in the first iteration.
+    The latter reported failed checks for the host-field readback and CR1,
+    then accepted the unaligned mapping. Both subsequent mappings at the
+    same guest address failed. The first exit check failed and the last
+    completed step was advancing RIP. Those checks share state, so the
+    failures need not be independent. `--oracle --only prot32` failed
+    three checks and `--oracle --only regs` failed six.
+  - A separate diagnostic used `testvm_open`, `guest_state_real` and the
+    skeleton guest at 0x1000 with a single aligned mapping. In 100 fresh
+    processes per case, `./check 0` (one `hv_vcpu_run`) returned success
+    with exit 48 at GPA 0x1000 in all 100. `./check 0 until` (one
+    `hv_vcpu_run_until` with the forever deadline) reached CPUID, exit 10,
+    in all 100. This does not establish why the full probe stopped.
+  - `./check 3` ran a two-byte spin loop with an absolute deadline
+    10,000,000 Mach ticks ahead. All 100 calls returned success with
+    exit 52 after 10.001–10.018 ms. `./check 2` with deadline zero also
+    returned success with exit 52. The diagnostic initialized its own
+    timebase. The shim's finite-deadline behavior differs (see below).
 - **RESOLVED 2026-12-26 — Fusion 8.5.10 exposes VMX, EPT and unrestricted
   guest to a 10.9 guest with `vhv.enable = "TRUE"`.** Measured in the `hvfdev`
   guest (10.9.5 13F34, built by `tools/devvm.sh`):
@@ -427,8 +455,8 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   "EPT and unrestricted guest are available" (secondary-control allowed-1 bits
   1 and 7, MSR `0x48b`) pass. VMCLEAR, VMPTRLD, VMPTRST, VMREAD and VMWRITE on
   a kext-allocated VMCS work there too.
-- **PARTLY RESOLVED 2026-12-26 — step 1 works under nested VT-x; metal and
-  the Apple oracle are still OPEN.** Measured in the `hvfdev` guest (10.9.5
+- **PARTLY RESOLVED 2026-12-26 — step 1 works under nested VT-x.**
+  See the separate laptop and Apple results. Measured in the `hvfdev` guest (10.9.5
   13F34, 2 vCPUs, Fusion 8.5.10 on the MacPro6,1), first at commit `bfee79a`
   plus the probe's repeat loop:
   - `tools/guesttest.sh test HVF_VMX_IMPL=real` prints `ALL PASS`. The guest
@@ -508,8 +536,8 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     aborts, with no message, if any register write fails.
   - "Unrestricted guest" must be on without being asked for. QEMU starts its
     vcpu in real mode and never requests that control; without it every entry
-    fails with exit reason 0x80000021. So Apple's framework presumably sets
-    it (UNVERIFIED; the oracle run can tell).
+    fails with exit reason 0x80000021. Apple's fresh VMCS on the laptop
+    also has this bit set (see the Catalina dump above).
   - All of extended state and XCR0 before the first entry
     (`hv_vcpu_write_fpstate` with a 4096-byte area).
 - **Linux boots to a serial shell under QEMU `-accel hvf` on our kext.
@@ -551,9 +579,9 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   and for a host interrupt that cut short the delivery of a guest event (the
   client re-injects, as with `hv_vcpu_run`). `SIGKILL` of a process whose vcpu
   was spinning (`tests/kill-running.sh`): gone within 2 s, wired pages back
-  (65617 before, 65913 spinning, 65612 after), kext unloads. What Apple's
-  framework does at a deadline other than forever is UNVERIFIED; ours returns
-  exit reason 1.
+  (65617 before, 65913 spinning, 65612 after), kext unloads. The shim
+  checks finite deadlines after a host interrupt and exposes exit reason 1
+  on expiry. Catalina returned 52 on the spinning guest above.
 - **Slice 2 under stress. MEASURED in the dev guest, 2026-12-26.**
   - `tests/qemu-kill.sh`: QEMU killed with `SIGKILL` 3, 8 and 15 s into a
     boot; each time the kext unloaded and reloaded and the next boot reached
@@ -664,9 +692,12 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     CPU, neither in the guest (`--risky dr-guest`, `star-guest`) nor when the
     kext loads them (`dr-kext`, `star-kext`). The kext still refuses them from a
     client, unless the guest stored them there itself. A newer CPU may differ.
-  - **A kick** takes 0.03 to 0.05 ms, idle. Of 1000 beside 8 busy processes the
-    median was 0.013 to 0.023 ms, 99% were under 4.5 ms, and the worst took
-    8.4 ms.
+  - **Kick latency** needs remeasurement. The earlier laptop figures
+    used the helper introduced in `6524df0`. Clang's static analyzer
+    reported “Branch condition evaluates to a garbage value” at the
+    uninitialized timebase denominator in `probe/src/harness.c`. The
+    Fusion measurements above predate that change. The kext measures
+    interrupt-off windows separately.
   - **Interrupts off** around an entry: 0.056 ms at the longest.
   - **The host's XSAVE area** is 832 bytes of the 4096 the kext allows.
   - **Alpine** boots to a shell in 5 s (dev guest: 22 to 30), compiles in 17 s
@@ -718,7 +749,7 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     a guest may write to memory the host has taken back.
   - A host NMI or machine check that arrives while the guest runs.
   - Standby and hibernation (the laptop enters standby after 70 min asleep).
-  - What Apple's own framework does on this CPU (the oracle run, under 10.15).
+  - The Catalina probe failures and differences in exit handling described above.
 - **How tightly `mavericks-docker` wires in Fusion's device/network model** vs.
   treating the runner as swappable — decides whether a QEMU-hvf swap is a small
   `components/` change or a deeper run-path rework. **STILL OPEN — attempted, not
