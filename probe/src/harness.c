@@ -16,9 +16,15 @@ const struct segfields seg_fields[8] = {
 };
 
 double ms_since(uint64_t t0) {
-    mach_timebase_info_data_t tb;
-    if (!tb.denom) mach_timebase_info(&tb);
-    return (double)(mach_absolute_time() - t0) * tb.numer / tb.denom / 1e6;
+    uint64_t end = mach_absolute_time();
+    mach_timebase_info_data_t tb = {0, 0};
+    kern_return_t kr = mach_timebase_info(&tb);
+    if (kr != KERN_SUCCESS || !tb.numer || !tb.denom) {
+        fprintf(stderr, "FAIL: mach_timebase_info returned %d (%u/%u)\n",
+                kr, tb.numer, tb.denom);
+        exit(EXIT_FAILURE);
+    }
+    return (double)(end - t0) * tb.numer / tb.denom / 1e6;
 }
 
 void guest_load(void *page, const void *start, const void *end) {
