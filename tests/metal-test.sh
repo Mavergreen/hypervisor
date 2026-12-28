@@ -19,14 +19,18 @@ cat > $G/tools/on.sh <<'F'
 cat > /dev/null
 set -- ${1#sh -s }
 case $1 in
-state) echo "session=$(cat $T/session)"; cat $T/state ;;
+state) [ ! -e $T/offline ] || exit 255; echo "session=$(cat $T/session)"; cat $T/state ;;
 canary|unlocked|warnings|verify) cat $T/$1; exit $(cat $T/$1.rc 2>/dev/null || echo 0) ;;
-start) echo "start $2" >> $T/did; cp $T/script $T/out; [ ! -e $T/session.next ] || mv $T/session.next $T/session
+start) [ ! -e $T/stale ] || exit 255; echo "${3:-old}" > $T/id; echo "start $2" >> $T/did; cp $T/script $T/out; [ ! -e $T/session.next ] || mv $T/session.next $T/session
+    [ ! -e $T/canary.rc.next ] || mv $T/canary.rc.next $T/canary.rc
     [ ! -e $T/canary.next ] || mv $T/canary.next $T/canary
-    [ ! -e $T/state.next ] || mv $T/state.next $T/state ;;
+    [ ! -e $T/state.next ] || mv $T/state.next $T/state
+    [ ! -e $T/offline.next ] || mv $T/offline.next $T/offline
+    [ ! -e $T/noack ] || exit 255 ;;
 since) n=$(cat $T/gone 2>/dev/null || echo 0)
     if [ $n -gt 0 ]; then echo $((n - 1)) > $T/gone; sleep 1; exit 255; fi
     [ ! -e $T/session.back ] || mv $T/session.back $T/session
+    if [ -n "${4:-}" ] && [ "$(cat $T/id)" != "$4" ]; then echo "$(cat $T/session) stale"; exit 0; fi
     echo "$(cat $T/session) $(cat $T/running)"; tail -c +$(($3 + 1)) $T/out ;;
 panic) echo "text of $2" ;;
 *) echo "the stand-in knows no $1" >&2; exit 9 ;;
@@ -97,6 +101,18 @@ fresh; set_state qemu yes; m climb 1;                   want "a QEMU" 2 "a QEMU 
 fresh; set_state power battery; m climb 1;              want "on battery" 2 "not on AC power" ""; idle battery
 fresh; echo "not opened" > $T/unlocked; echo 1 > $T/unlocked.rc; m climb 1
                                                         want "not opened" 2 "not opened" ""; idle "not opened"
+fresh; m climb 1; touch $T/stale; m climb 1;          want "launch not confirmed" 4 "follow" LOST
+m follow;                                               want "old PASS on same boot" 1 "launch" FAIL
+fresh; touch $T/noack; m climb 1;                       want "dropped acknowledgement" 4 "follow" LOST
+m climb 1;                                              want "cannot replace launch" 2 "follow" LOST
+m follow;                                               want "recover launch" 0 "rung 1: PASS" PASS
+fresh; touch $T/offline.next; m climb 1;                want "final state unavailable" 4 "follow" LOST
+rm "$T/offline"; m follow;                              want "recover final state" 0 "rung 1: PASS" PASS
+fresh; echo yes > $T/running; touch $T/noack; m climb 1
+m explain "wifi";                                       want "cannot explain away a live run" 2 "follow" LOST
+fresh; echo 255 > $T/warnings.rc; m climb 1;            want "lost during warning check" 4 "follow" LOST
+fresh; echo 1 > $T/canary.rc.next; m climb 1;           want "canary command failed" 1 "canary" FAIL
+fresh; echo 1 > $T/warnings.rc; m climb 1;              want "failed log query" 1 "warnings" FAIL
 fresh; echo damaged > $T/canary; m climb 1;             want "canary damaged before" 2 "canary: damaged" ""; idle canary
 fresh; passed 1; echo damaged > $T/canary.next; m climb 2;   want "canary damaged by a rung" 1 "rung 2: FAIL: canary: damaged" FAIL
 fresh; echo 'rm -f $T/state' > /dev/null; mv $T/state $T/s; m climb 1
@@ -115,4 +131,31 @@ fresh; passed 1 2 3a 3b 4 5 6a 6b; set_state fusion yes; m climb 7a
 reset_target; m climb 7a;                               want "7a without them" 2 "Fusion's kexts are not loaded" PASS
 m climb 6c;                                             want "6c after 7a" 0 "rung 6c: PASS" PASS
 set_state fusion yes; m climb 7b;                       want "7b without a VM" 2 "no virtual machine is running" PASS
+# Exercise the laptop-side log filter and launch check without a real kext.
+mkdir -p "$T/metal" "$T/bin"
+cat > "$T/bin/sudo" <<'F'
+#!/bin/sh
+[ "$2" = syslog ] || exit 1
+cat "$HOME/messages"
+exit "$(cat "$HOME/status")"
+F
+printf '#!/bin/sh\necho AAA\n' > "$T/bin/sysctl"
+chmod +x "$T/bin/"*
+there() { HOME="$T" PATH="$T/bin:$PATH" sh tools/metal-rung.sh "$@"; }
+echo 10 > "$T/metal/5.began"
+echo '12 13' > "$T/metal/5.expected"
+echo 0 > "$T/status"
+printf '10 hvf: loaded\n12 hvf: VMLAUNCH failed, VM-instruction error 7\n13 hvf: unexpected\n' > "$T/messages"
+n=$((n + 1))
+[ "$(there warnings 5)" = "hvf: unexpected" ] || { echo "hid another warning during log flood"; bad=$((bad+1)); }
+echo 1 > "$T/status"
+n=$((n + 1))
+if there warnings 5 >/dev/null; then echo "ignored syslog failure"; bad=$((bad+1)); fi
+echo first > "$T/metal/5.id"
+echo "RUNG PASS" > "$T/metal/5.out"
+n=$((n + 1))
+[ "$(there since 5 0 second)" = "AAA stale" ] || { echo "sent previous launch output"; bad=$((bad+1)); }
+echo pending > "$T/metal/5.pid"
+n=$((n + 1))
+[ "$(there since 5 0 first)" = "AAA pending" ] || { echo "accepted a missing pid"; bad=$((bad+1)); }
 [ $bad -eq 0 ] && echo "METAL TEST PASS: $n cases" || { echo "METAL TEST FAIL: $bad of $n"; exit 1; }

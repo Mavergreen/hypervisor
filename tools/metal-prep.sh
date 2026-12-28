@@ -36,17 +36,35 @@ check() {
 case $2 in
 check) check; exit $bad ;;
 on)
-    mkdir -p $M
+    model=$(sysctl -n hw.model) || exit 1
+    if [ "$model" != MacBookPro10,1 ] && ! sysctl -n machdep.cpu.features | tr ' ' '\n' | grep -qx VMM; then
+        echo "refusing automatic preparation on $model" >&2
+        exit 1
+    fi
+    mkdir -p "$M" || exit 1
+    if [ ! -e "$M/canary.created" ] && { [ -e "$M/canary" ] || [ -e "$M/canary.sum" ]; }; then
+        echo "refusing to overwrite an existing canary" >&2
+        exit 1
+    fi
+    if [ -e "$B" ] && [ ! -e "$M/fstab.saved" ]; then
+        echo "refusing to reuse an existing $B" >&2
+        exit 1
+    fi
     if [ ! -e $B ] && grep -v '^#' $F 2> /dev/null | grep -q '[[:space:]]nfs[[:space:]]'; then
-        sudo -n cp -p $F $B && sudo -n sed -i '' '/^#/!s/^\(.*[[:space:]]nfs[[:space:]].*\)$/#hvf-metal# \1/' $F || exit 1
+        sudo -n cp -p $F $B && touch "$M/fstab.saved" && sudo -n sed -i '' '/^#/!s/^\(.*[[:space:]]nfs[[:space:]].*\)$/#hvf-metal# \1/' $F || exit 1
         echo "did: NFS lines in $F commented out; the original is $B"
         sudo -n automount -vc > /dev/null 2>&1
     fi
     for v in $(nfs); do sudo -n umount "$v" && echo "did: unmounted $v" || echo "in use: $v (someone has a file or a shell there)"; done
     if kextstat | grep -q com.schmonz.hvf; then sudo -n kextunload -b com.schmonz.hvf && echo "did: our own kext unloaded"; fi
-    if fusion; then sudo -n "$SERVICES" --stop > $M/fusion.log 2>&1; touch $M/fusion.stopped; echo "did: Fusion's services stopped"; fi
-    if [ ! -e $OK ]; then sysctl -n hw.model | sudo -n tee $OK > /dev/null; sudo -n chmod 644 $OK; echo "did: wrote $OK"; fi
+    if fusion; then sudo -n "$SERVICES" --stop > $M/fusion.log 2>&1 && touch "$M/fusion.stopped" || exit 1; echo "did: Fusion's services stopped"; fi
+    if [ ! -e "$OK" ]; then
+        echo "$model" | sudo -n tee "$OK" > /dev/null || exit 1
+        touch "$M/unlock.created" && sudo -n chmod 644 "$OK" || exit 1
+        echo "did: wrote $OK"
+    fi
     if [ ! -s $M/canary.sum ]; then
+        touch "$M/canary.created" || exit 1
         # The sum is of what was written, not of what the disk gives back.
         head -c 2147483648 /dev/zero | openssl enc -aes-128-ofb -K 00000000000000000000000000000003 \
             -iv 00000000000000000000000000000000 | tee $M/canary | shasum -a 256 > $M/canary.new
@@ -55,13 +73,27 @@ on)
     fi
     check; exit $bad ;;
 off)
-    if kextstat | grep -q com.schmonz.hvf; then sudo -n kextunload -b com.schmonz.hvf && echo "undid: our kext unloaded"; fi
-    if [ -e $B ]; then
-        sudo -n mv $B $F && echo "undid: $F is the original again"
-        sudo -n automount -vc > /dev/null 2>&1
+    if kextstat | grep -q com.schmonz.hvf; then
+        sudo -n kextunload -b com.schmonz.hvf || exit 1
+        echo "undid: our kext unloaded"
     fi
-    if [ -e $M/fusion.stopped ]; then sudo -n "$SERVICES" --start >> $M/fusion.log 2>&1; rm $M/fusion.stopped; echo "undid: Fusion's services started"; fi
-    if [ -e $OK ]; then sudo -n rm $OK && echo "undid: removed $OK"; fi
-    if [ -e $M/canary ]; then rm -f "${M:?}/canary" "${M:?}/canary.sum"; echo "undid: removed the canary"; fi
-    [ ! -e $B ] && [ ! -e $OK ] || exit 1 ;;
+    if [ -e "$M/fstab.saved" ]; then
+        sudo -n cp -p "$B" "$F" || exit 1
+        sudo -n automount -vc > /dev/null 2>&1 || exit 1
+        sudo -n rm "$B" && rm "$M/fstab.saved" || exit 1
+        echo "undid: $F is the original again"
+    fi
+    if [ -e "$M/fusion.stopped" ]; then
+        sudo -n "$SERVICES" --start >> "$M/fusion.log" 2>&1 || exit 1
+        rm "$M/fusion.stopped" || exit 1
+        echo "undid: Fusion's services started"
+    fi
+    if [ -e "$M/unlock.created" ]; then
+        sudo -n rm -f "$OK" && rm "$M/unlock.created" || exit 1
+        echo "undid: removed $OK"
+    fi
+    if [ -e "$M/canary.created" ]; then
+        rm -f "${M:?}/canary" "$M/canary.sum" "$M/canary.created" || exit 1
+        echo "undid: removed the canary"
+    fi ;;
 esac

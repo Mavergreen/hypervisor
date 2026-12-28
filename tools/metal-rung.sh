@@ -5,7 +5,7 @@
 #   canary           2 GB written beforehand, read from the disk: ok, damaged, none
 #   unlocked         may the real kext be loaded here?
 #   start RUNG       runs a rung, detached; its output is ~/metal/RUNG.out
-#   since RUNG N     "SESSION RUNNING", then that output from byte N on
+#   since RUNG N ID  "SESSION RUNNING", then that output from byte N on
 #   warnings RUNG    what the kext logged since the rung began, but for its
 #                    load lines and what a test caused on purpose
 #   panic NAME       prints that panic report
@@ -32,29 +32,48 @@ state)
     ls $REPORTS 2> /dev/null | sed -n 's/^\(.*\.panic\)$/panic=\1/p' ;;
 canary)
     [ -s $M/canary ] && [ -s $M/canary.sum ] || { echo none; exit 1; }
-    sudo -n purge
+    sudo -n purge || exit 1
     if [ "$(shasum -a 256 < $M/canary)" = "$(cat $M/canary.sum)" ]; then echo ok; else echo damaged; exit 1; fi ;;
 unlocked) sh $HOME/hvf/tools/unlocked.sh 2>&1 ;;
 start)
     r=$2
+    set -e
     : > $M/$r.out; : > $M/$r.expected; date +%s > $M/$r.began
-    nohup sh $HOME/hvf/tools/metal-rung.sh run $r > /dev/null 2>&1 < /dev/null &
-    echo $! > $M/$r.pid ;;
+    # The detached child records its own PID before publishing the launch ID.
+    id=${3:?launch identifier required}
+    nohup sh "$HOME/hvf/tools/metal-rung.sh" run "$r" "$id" > /dev/null 2>&1 < /dev/null &
+    n=0
+    until [ "$(cat "$M/$r.id" 2>/dev/null)" = "$id" ]; do
+        n=$((n + 1)); [ "$n" -lt 10 ] || exit 1
+        sleep 1
+    done ;;
 since)
     # Looked at before the output is read: what ended has written everything.
     r=$2 running=no
-    kill -0 $(cat $M/$r.pid 2> /dev/null) 2> /dev/null && running=yes
-    echo "$(sysctl -n kern.bootsessionuuid) $running"
+    boot=$(sysctl -n kern.bootsessionuuid) || exit 1
+    if [ "$(cat $M/$r.id 2>/dev/null)" != "${4:?launch identifier required}" ]; then
+        echo "$boot stale"; exit 0
+    fi
+    pid=$(cat $M/$r.pid) || exit 1
+    case $pid in ''|*[!0-9]*) echo "$boot pending"; exit 0 ;; esac
+    kill -0 "$pid" 2>/dev/null && running=yes
+    echo "$boot $running"
     tail -c +$(($3 + 1)) $M/$r.out ;;
 warnings)
-    sudo -n syslog -F '$((Time)(sec)) $Message' -k Sender kernel -k Message S 'hvf:' -k Time ge $(cat $M/$2.began) |
+    began=$(cat "$M/$2.began") || exit 1
+    messages=$(sudo -n syslog -F '$((Time)(sec)) $Message' -k Sender kernel -k Message S 'hvf:' -k Time ge "$began") || exit 1
+    printf '%s\n' "$messages" |
         awk -v f=$M/$2.expected 'BEGIN { while ((getline l < f) > 0) { split(l, a, " "); n++; from[n] = a[1]; to[n] = a[2] } }
             { t = $1; sub(/^[^ ]* /, "") }
             /hvf: loaded/ || /hvf: unloaded/ { next }
-            { for (i = 1; i <= n; i++) if (t >= from[i] && t <= to[i]) next; print }' ;;
+            /^hvf: VMLAUNCH failed, VM-instruction error 7$/ {
+                for (i = 1; i <= n; i++) if (t >= from[i] && t <= to[i]) next
+            }
+            { print }' ;;
 panic) cat "$REPORTS/$(basename "$2")" ;;
 verify) v=$(diskutil verifyVolume / 2>&1) && echo ok || { echo "$v" | tail -5; exit 1; } ;;
-run) r=$2 ;;
+run) r=$2
+    echo $$ > "$M/$r.pid" && echo "${3:?launch identifier required}" > "$M/$r.id" || exit 1 ;;
 *) sed -n 2,16p "$0" >&2; exit 2 ;;
 esac
 rc=$?
@@ -69,7 +88,24 @@ if virtual; then soak=300 long=${METAL_LONG:-20}; else soak=10000 long=${METAL_L
 # To the platter: a reset must not take the name of the step with it.
 flush() { /usr/bin/python -c 'import fcntl, sys; fcntl.fcntl(open(sys.argv[1], "a"), 51)' $M/$r.out; }
 stop() { [ -z "$work$loads" ] || kill $work $loads 2> /dev/null; work= loads=; }
-fail() { stop; echo "RUNG FAIL: $*"; flush; exit 1; }
+alpine= spinner=
+stop_spin() {
+    [ -n "$spinner" ] || return 0
+    pid=$(head -1 "$M/spin.out")
+    case $pid in ''|*[!0-9]*) return 1 ;; esac
+    [ "$(ps -p "$pid" -o command=)" = "./probe/hvf_probe --spin" ] || return 1
+    sudo -n kill -9 "$pid" || return 1
+    wait "$spinner" 2>/dev/null || :
+    spinner=
+}
+fail() {
+    trap - INT TERM HUP
+    stop
+    stop_spin || echo "check whether the spinning probe is still running"
+    [ -z "$alpine" ] || sh tools/alpine.sh kill hvf
+    unload || echo "the kext is still loaded"
+    echo "RUNG FAIL: $*"; flush; exit 1
+}
 trap 'fail "interrupted"' INT TERM HUP
 say() { echo "STEP $*"; flush; }
 step() { what=$1; shift; say "$what"; "$@" || fail "$what"; }
@@ -84,8 +120,6 @@ beside() {
     ref=$(sums)
     while :; do if [ "$(sums)" = "$ref" ]; then echo right; else echo wrong; fi; sleep 2; done >> $M/$r.sums
 }
-# What a test puts in the log on purpose, or judges itself, is not the runner's.
-judged_itself() { t0=$(date +%s); "$@"; rc=$?; echo "$t0 $(date +%s)" >> $M/$r.expected; return $rc; }
 busy() { i=0; while [ $i -lt $(sysctl -n hw.logicalcpu) ]; do yes > /dev/null & loads="$loads $!"; i=$((i + 1)); done; }
 # Sleeps for about a minute; the clock wakes it. A wake by the clock may be a
 # dark one, which would go back to sleep: caffeinate stops that.
@@ -102,6 +136,12 @@ nap() {
     sleep 5
 }
 alpine_pass() { sh tests/alpine-work.sh hvf; }
+wake_read() {
+    expected=$(awk '$1 == "disk-read" { print $2 }' alpine/reference)
+    actual=$(sh tools/alpine.sh ssh hvf /work/disk-read) || return 1
+    echo "$actual"
+    [ -n "$expected" ] && [ "$actual" = "RESULT disk-read $expected" ]
+}
 
 # Kernel arguments for Alpine on this machine, if it needs its own.
 [ ! -e $M/kargs ] || export ALPINE_KARGS="$(cat $M/kargs)"
@@ -148,7 +188,7 @@ case $r in
     step "the probe $soak times, every CPU busy" sh tests/fpu-soak.sh $soak
     kill $loads; loads= ;;
 5)
-    step "the suite" judged_itself sh tools/suite.sh
+    step "the suite" env HVF_FLOOD_WINDOW="$M/$r.expected" sh tools/suite.sh
     step "load" load
     step "a client killed in the guest" sh tests/kill-running.sh ;;
 6a)
@@ -181,20 +221,29 @@ case $r in
     step "load" load
     step "the probe before" probe
     nap "with no VM"
-    step "the probe after waking" probe
+    step "the probe after waking 100 times" probe 100
+    step "Alpine's workloads after waking" alpine_pass
     step "unload after waking" unload
     step "load after waking" load
-    step "Alpine up" sh tools/alpine.sh up hvf
+    say "Alpine up"
+    rc=0; sh tools/alpine.sh up hvf || rc=$?
+    [ "$rc" -eq 3 ] || alpine=1
+    [ "$rc" -eq 0 ] || fail "Alpine up"
     nap "with an idle Alpine"
     step "Alpine answers after waking" sh tools/alpine.sh ssh hvf 'cat /proc/uptime; dmesg | tail -3'
-    step "and works" sh tools/alpine.sh ssh hvf /work/disk-read
+    step "verify disk read after waking" wake_read
     step "Alpine down" sh tools/alpine.sh down hvf
+    alpine=
     say "a spinning vcpu"
-    sudo -n ./probe/hvf_probe --spin > $M/spin.out 2>&1 & sleep 2
+    sudo -n sh -c 'echo $$; exec ./probe/hvf_probe --spin' > "$M/spin.out" 2>&1 &
+    spinner=$!
+    sleep 2
+    grep -qx spinning "$M/spin.out" || fail "the probe did not start spinning"
     nap "with a spinning vcpu"
     a=$(sysctl -n kern.hvf.entries); sleep 2; b=$(sysctl -n kern.hvf.entries)
     echo "entries $a, 2 s later $b"
-    sudo -n pkill -9 -f 'hvf_probe --spin'; sleep 1
+    stop_spin || fail "stop the spinning probe"
+    sleep 1
     [ "$b" -gt "$a" ] || fail "the vcpu that spun through sleep"
     step "the probe after that" probe ;;
 *) fail "no rung $r" ;;

@@ -29,6 +29,10 @@ only=$(tools/on.sh 'cd ~/hvf && sh tests/probe-only.sh' 2>/dev/null) || { echo "
 no_warnings
 tools/on.sh 'cd ~/hvf && sh tests/count-unload.sh' 2>/dev/null | grep -q '^PASS' || { echo "suite: count-unload failed"; exit 1; }
 # Last, because it puts lines in the kernel log on purpose.
+began=$(date +%s)
 flood=$(tools/on.sh 'cd ~/hvf && sh tests/log-flood.sh' 2>/dev/null | tail -1)
+if [ -n "${HVF_FLOOD_WINDOW:-}" ]; then
+    echo "$began $(date +%s)" >> "$HVF_FLOOD_WINDOW"
+fi
 case $flood in PASS*) ;; *) echo "suite: $flood"; exit 1 ;; esac
 echo "SUITE PASS"

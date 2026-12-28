@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: tools/metal.sh TARGET climb RUNG     run one rung there, judge and record it
 #        tools/metal.sh TARGET follow         take up a rung whose runner or contact was lost
-#        tools/metal.sh TARGET explain TEXT   record why it reset or went away; then
+#        tools/metal.sh TARGET explain TEXT   record why it reset; then
 #                                             the ladder may go on
 #        tools/metal.sh TARGET status         the log's last lines
 # TARGET is what HVF_TARGET means to tools/on.sh. Rungs: 1 2 3a 3b 4 5 6a 6b 6c
@@ -72,6 +72,11 @@ reset() {
     echo "Find the cause, then: tools/metal.sh $target explain TEXT"
     exit 1
 }
+uncertain() {
+    note LOST "$1"
+    echo "Check the detached job: tools/metal.sh $target follow"
+    exit 4
+}
 fail() { note FAIL "$1"; exit 1; }
 
 # Follows the rung's output there until it ends, then judges.
@@ -79,11 +84,16 @@ follow() {
     out=$S/$rung.out quiet_since= lost= end=$(($(date +%s) + $(minutes $rung) * 60))
     while :; do
         got=$(wc -c < $out | tr -d ' ')
-        if at since $rung $got > $S/poll && [ -s $S/poll ]; then
+        if at since $rung $got $attempt > $S/poll && [ -s $S/poll ]; then
             read now running < $S/poll
             quiet_since=
             tail -n +2 $S/poll | tee -a $out
             [ "$now" = "$session" ] || reset
+            case $running in
+            stale) fail "no matching launch on target" ;;
+            yes|no) ;;
+            *) uncertain "unknown launch state" ;;
+            esac
             [ "$running" != no ] || break
         else
             t=$(date +%s); quiet_since=${quiet_since:-$t}
@@ -96,7 +106,7 @@ follow() {
                 echo "Still no contact. Once there is: tools/metal.sh $target follow"; exit 4
             fi
         fi
-        [ $(date +%s) -lt $end ] || fail "no verdict within $(minutes $rung) minutes; it may still run there"
+        [ $(date +%s) -lt $end ] || uncertain "no verdict within $(minutes $rung) minutes; it may still run there"
         sleep "${METAL_POLL:-5}"
     done
     v=$(tail -1 $out)
@@ -105,13 +115,20 @@ follow() {
     "RUNG FAIL: "*) fail "${v#RUNG FAIL: }" ;;
     *) fail "it ended without a verdict, after: $v" ;;
     esac
-    at state > $S/now || fail "no answer after the rung"
+    at state > $S/now || uncertain "no answer after the rung"
     [ "$(get session $S/now)" = "$session" ] || reset
     fetch_panics $S/now
     [ -z "$new" ] || fail "new panic report$new"
-    w=$(at warnings $rung) || fail "no answer about warnings"
+    w=$(at warnings $rung) || {
+        [ $? -ne 255 ] || uncertain "lost contact checking warnings"
+        fail "no answer about warnings"
+    }
     [ -z "$w" ] || fail "the kext logged: $(echo "$w" | head -1)"
-    c=$(at canary); [ "$c" = ok ] || fail "canary: ${c:-no answer}"
+    c=$(at canary) || {
+        [ $? -ne 255 ] || uncertain "lost contact checking canary"
+        fail "canary command failed"
+    }
+    [ "$c" = ok ] || fail "canary: ${c:-no answer}"
     note PASS ""
 }
 
@@ -146,22 +163,33 @@ climb)
     7b,*) refuse "no virtual machine is running" ;;
     *) refuse "a virtual machine is running" ;;
     esac
-    c=$(at canary); [ "$c" = ok ] || refuse "canary: ${c:-no answer}"
+    c=$(at canary) || {
+        [ $? -ne 255 ] || uncertain "lost contact checking canary"
+        fail "canary command failed"
+    }
+    [ "$c" = ok ] || refuse "canary: ${c:-no answer}"
     tools/guesttest.sh all HVF_VMX_IMPL=real > $S/build.out 2>&1 || refuse "it does not build there: $(tail -1 $S/build.out)"
     x=$(at unlocked) || refuse "${x:-no answer about the lock}"
     : > $S/$rung.out
-    note START "$(git rev-parse --short HEAD)"
-    at start $rung > /dev/null || fail "it did not start"
+    attempt=$(uuidgen) || refuse "cannot name this launch"
+    note START "$(git rev-parse --short HEAD) $attempt"
+    at start $rung $attempt > /dev/null || uncertain "launch not confirmed"
     follow ;;
 follow)
     one_runner
     case $(last 5) in START|LOST) ;; *) refuse "nothing to follow" ;; esac
     rung=$(last 2) src=$(last 3) session=$(last 4)
+    attempt=$(awk '$5 == "START" { id=$7 } END { print id }' "$L")
+    case $attempt in ''|*[!A-Fa-f0-9-]*) refuse "no valid launch identifier" ;; esac
     follow ;;
 explain)
     [ -n "${1:-}" ] || usage
     one_runner
-    case $(last 5) in RESET|LOST) ;; *) refuse "nothing to explain" ;; esac
+    case $(last 5) in
+    RESET) ;;
+    LOST) refuse "settle the detached job first: tools/metal.sh $target follow" ;;
+    *) refuse "nothing to explain" ;;
+    esac
     rung=$(last 2) src=$(last 3) session=$(last 4)
     v=$(at verify) || { echo "diskutil verifyVolume / on $target: ${v:-no answer}"; exit 1; }
     note EXPLAIN "$*"
