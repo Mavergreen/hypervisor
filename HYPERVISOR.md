@@ -711,9 +711,23 @@ Decided 2026-12-25; see the measurements under "reference implementations".
   - **Beside Fusion:** the probe 100 times and Alpine's workloads pass with
     Fusion's kexts loaded, with an idle Fusion VM, and with one whose two CPUs
     hashed without pause. That VM's own results: 1501 right, 0 wrong.
+    On 2026-12-28, `tools/metal.sh magical-mattress climb 7a` and
+    `climb 7b` passed again. The busy Fusion VM reported 1366 right,
+    0 wrong via `python fser.py check` before an extra serial read timed out.
   - **Sleep and wake:** the kext goes on without a reload, with no VM, with an
-    idle Alpine and with a vcpu that spins through it (60 s each). Nothing in our
-    kext does this, so xnu must turn VMX on again; not looked into.
+    idle Alpine and with a vcpu that spins through it (60 s each). The first
+    `tools/metal.sh magical-mattress climb 7c` failed on wired pages
+    (433567 to 444496). A repeat with an initial sleep before loading
+    the kext passed (445393 to 444791). The cause of the first increase
+    and how VMX resumes are UNVERIFIED.
+  - **Idle guest wake failed twice on 2026-12-28.** With runner eea9ca9,
+    `tools/metal.sh magical-mattress climb 7c` passed 100 probes and a
+    full Alpine workload after waking with no VM. A new idle Alpine guest
+    then failed to answer the first SSH command after sleep in both trials.
+    On the second attempt `sysctl kern.hvf.entries` advanced from 105826
+    to 301940 while waiting. A second connection with `ssh -vv` reached
+    “Server accepts key” before cleanup closed it. No post-wake disk digest
+    or spinning vCPU result on these attempts. Cause UNVERIFIED.
   - Two connections made at once through QEMU's user networking: one is
     sometimes dropped. Not seen in 8 rounds under `tcg` with no kext loaded, so
     timing is the guess (UNVERIFIED). `tools/alpine.sh` connects again.
@@ -724,6 +738,16 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     shutdown, wired pages were up from 420511 to 421984 (+1473, limit 200).
     Five zones grew at every sample (`kalloc.16`, `.64`, `.128`, `.256`
     and `.8192`).
+  - Repeated `tools/metal.sh magical-mattress climb 6c` on 2026-12-28
+    after the probe clock fix. The same five zones grew at every sample.
+    Wired pages rose from 377759 to 380369 (+2610, limit 200). All 3777
+    results were correct, including 359 compiles. All 240 connectivity
+    probes passed. No guest or kext warnings and no interrupt-off window
+    over 1 ms in 46,345,784 entries. With QEMU gone, `vm_stat` showed
+    380446 wired pages before unloading the kext, 380434 just after,
+    and 380079 five minutes later. A separate `sudo purge` left the
+    reading at 380080. After the suite and Fusion checks, the first
+    7c run began at 373672 pages. These host-wide counts leave ownership unresolved.
   - On the laptop, `ALPINE_KARGS="$(cat ~/metal/kargs)" sh tests/ioctl-alloc.sh`
     counted 2,739,247 QEMU ioctls including 46,720 vCPU runs in a separate
     minute of load. DTrace saw no `kalloc_canblock` or `zalloc_canblock`
