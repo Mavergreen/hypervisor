@@ -714,7 +714,7 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     On 2026-12-28, `tools/metal.sh magical-mattress climb 7a` and
     `climb 7b` passed again. The busy Fusion VM reported 1366 right,
     0 wrong via `python fser.py check` before an extra serial read timed out.
-  - **Sleep and wake:** the kext goes on without a reload, with no VM, with an
+  - **Sleep and wake on 2026-12-27:** the kext went on without a reload, with no VM, with an
     idle Alpine and with a vcpu that spins through it (60 s each). The first
     `tools/metal.sh magical-mattress climb 7c` failed on wired pages
     (433567 to 444496). A repeat with an initial sleep before loading
@@ -727,7 +727,37 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     On the second attempt `sysctl kern.hvf.entries` advanced from 105826
     to 301940 while waiting. A second connection with `ssh -vv` reached
     “Server accepts key” before cleanup closed it. No post-wake disk digest
-    or spinning vCPU result on these attempts. Cause UNVERIFIED.
+    or spinning vCPU result on these attempts.
+  - **The host TSC went backwards across sleep.** On 2026-12-28,
+    `bash ~/metal/observe.sh` sampled RDTSC and `mach_absolute_time()`
+    every 200 ms around `pmset relative wake 60` and `pmset sleepnow`.
+    Alpine printed `/proc/uptime` and its clocksource to ttyS0 every 3 s.
+    In `wake.Jamzr2`, RDTSC fell from 291227812485 to 1033936765 while
+    Mach time advanced 200 ms. At 2594088978 Hz (`sysctl machdep.tsc.frequency`)
+    that lost 111.87 s. The Mac woke at 14:43:32. Alpine on `tsc-early`
+    still showed 29.72 s at 14:45:26 and reached 37.75 s by 14:45:30.
+    SSH returned the reference disk hashes and the tail of a kernel trace.
+    The delay fits waiting for the counter to catch up. The cause of the
+    Linux trace remains UNVERIFIED.
+  - With `bash ~/metal/observe.sh clocksource=hpet` (`wake.i0QapP`),
+    RDTSC went backwards 119.35 s. Alpine used HPET and returned the
+    reference disk hashes promptly, but dmesg timestamps reached
+    18446743997 s. The extra serial logger changes the idle workload.
+    Neither diagnostic counts as a passing sleep test.
+  - **Guest RDTSC also went backwards.** `bash ~/metal/counter.sh`
+    (counter.IBgmOi) kept one SSH connection open. A byte from the host
+    triggered guest RDTSC, CLOCK_MONOTONIC and /proc/interrupts readings
+    on ttyS0. Guest RDTSC fell from 40113554520351 before sleep to
+    14810455642 after wake. On `tsc-early`, all 30 post-wake readings over
+    148 s gave 30.750789646 s while local timer interrupts rose from 27733
+    to 149701. A new SSH session returned no disk result. The vCPU and
+    existing connection still made progress while guest time stood still.
+  - `bash ~/metal/counter.sh clocksource=hpet` (counter.kEly1U) saw guest
+    RDTSC fall from 491391269284 to 18713138441. CLOCK_MONOTONIC advanced
+    from 60.188 to 65.395 s between the first two post-wake readings.
+    The new SSH session returned both reference hashes, but dmesg again
+    had timestamps over 18 billion seconds. Both trials used the LAPIC
+    clock event device. Keeping guest TSC continuous across sleep is open.
   - Two connections made at once through QEMU's user networking: one is
     sometimes dropped. Not seen in 8 rounds under `tcg` with no kext loaded, so
     timing is the guess (UNVERIFIED). `tools/alpine.sh` connects again.
@@ -766,6 +796,27 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     inside the kext's page and pin routines, DTrace counted 577 successful
     returns each from `IOGeneralMemoryDescriptor::prepare` and `complete`,
     with no failures. This covers those two short runs only.
+  - **Four hours with DTrace, 2026-12-28.** `tools/metal.sh magical-mattress
+    climb 6c` failed only on wired pages (485982 to 489132, +3150). All
+    3633 results matched, including 351 compiles. All 240 probes passed.
+    None of 12 zones grew at every sample. Both tracers were running
+    before sample 0 and through the final wired reading. After tracing
+    and kext unload, `vm_stat` showed 415199 pages. The latter reading
+    includes the effects of removing both tracers.
+  - During the idle baseline, `sudo dtrace -q -x dynvarsize=16m -s pins.d
+    44713` in `~/metal/trace-full` targeted the endurance runner's exit.
+    It counted 276 page allocations and 276 frees, 25 pins and 25 unpins
+    totaling 2717659136 bytes each way, and 577 successful prepares and
+    577 successful completes in the kext's memory routines. These calls
+    balanced over the VM lifetime. The host-wide increase remains open.
+  - `sudo dtrace -q -x dynvarsize=16m -s heap.d 44713 0xffffff7f80db1000
+    0xb000` counted 16111355 requests for TSC offsetting. Its kextstat
+    address filter missed known heap calls, so the four-hour heap count
+    is unavailable. In a separate short `sh tests/alpine-work.sh hvf boot
+    disk-write net-out compile` run, `sudo dtrace -q -s calls.d` in
+    `~/metal/heap.CWYrh0` identified direct callers by stack instead.
+    303 allocations and 303 frees had an HVF caller (270 EPT nodes,
+    25 ranges, 7 ioctl buffers, 1 VM).
 - **OPEN after metal check 1 on the laptop.**
   - Everything above on the MacPro6,1: 12 threads, most of them idle. Put off
     until just before the first release (maintainer, 2026-12-27).
