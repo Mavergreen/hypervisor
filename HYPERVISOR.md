@@ -692,7 +692,7 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     CPU, neither in the guest (`--risky dr-guest`, `star-guest`) nor when the
     kext loads them (`dr-kext`, `star-kext`). The kext still refuses them from a
     client, unless the guest stored them there itself. A newer CPU may differ.
-  - **Kick latency** needs remeasurement. The earlier laptop figures
+  - **Kick latency** was remeasured on December 29 (below). The earlier laptop figures
     used the helper introduced in `6524df0`. Clang's static analyzer
     reported “Branch condition evaluates to a garbage value” at the
     uninitialized timebase denominator in `probe/src/harness.c`. The
@@ -757,7 +757,7 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     from 60.188 to 65.395 s between the first two post-wake readings.
     The new SSH session returned both reference hashes, but dmesg again
     had timestamps over 18 billion seconds. Both trials used the LAPIC
-    clock event device. Keeping guest TSC continuous across sleep is open.
+    clock event device. The fix and repeat measurements follow below.
   - Two connections made at once through QEMU's user networking: one is
     sometimes dropped. Not seen in 8 rounds under `tcg` with no kext loaded, so
     timing is the guess (UNVERIFIED). `tools/alpine.sh` connects again.
@@ -817,6 +817,90 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     `~/metal/heap.CWYrh0` identified direct callers by stack instead.
     303 allocations and 303 frees had an HVF caller (270 EPT nodes,
     25 ranges, 7 ioctl buffers, 1 VM).
+- **Wake fix, 2026-12-28 and 29** (source `3cf477842df0`, commit `fc2b17f`).
+  [KVM's resume path](https://linux.googlesource.com/linux/kernel/git/torvalds/linux/%2B/6c790212c588fddeb0d852f2790840753bb604b1/arch/x86/kvm/x86.c#13053)
+  adjusts offsets for a host counter that goes backwards. Here we compare
+  host TSC with Mach time before entry and clock access. A loss of at
+  least 1 ms goes into the VMCS offset once. The client still controls
+  whether hardware offsetting is on. This does not attempt to synchronize
+  multiple vCPUs or compensate for sub-millisecond jitter.
+  - [Mavericks XNU's TSC conversion](https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-2422.115.4/osfmk/i386/tsc.c)
+    supplies the fixed-point factor. `nm` on the Unsupported KPI showed
+    `_tsc_get_info`. On builds 13F34 and 13F1911,
+    `otool -tvV -p _tsc_get_info /mach_kernel` showed stores of
+    `tscFreq` at 0x10 and `tscFCvtn2t` at 0x20, last store at 0x48.
+    Other kernel layouts are UNVERIFIED.
+  - `cc -std=gnu99 -Wall -Wextra -Werror tests/tsc.c -o build/test-tsc &&
+    build/test-tsc` printed TSC TEST PASS. In Fusion, the long-mode
+    probe also passed a backwards client clock write and a high-half
+    offset write. `tools/metal.sh dev climb RUNG` passed through 6b.
+    With DTrace, the inner 20-minute workload passed but the outer
+    check failed (62908 to 72745 wired pages). Repeating without the
+    extra tracer passed 6c via the zone follow-up (3687334 ioctls,
+    75589 vCPU runs, no kalloc or zalloc in the calls).
+  - On the laptop `tools/metal.sh magical-mattress climb RUNG` passed
+    1 through 6b and 7a, 7b and 7c. Both sets of 10000 iterations passed.
+    The busy Fusion guest's serial check reported 1533 right, 0 wrong.
+    `sudo ./probe/hvf_probe --kick-latency 1000` with the signal first
+    gave median, p99 and maximum latencies of 0.025, 0.038 and 0.043 ms
+    idle and 0.013, 4.434 and 6.330 ms beside eight busy processes.
+  - `bash ~/metal/counter.sh` with the original `tsc-early` clock
+    (counter.LqQRIm) measured host TSC 48219939101169 then 17030798935
+    across a 60 s sleep. Guest TSC advanced from 48220462991544 to
+    48294149657251. Guest monotonic time advanced 28.406 s against
+    28.405 s of awake Mach time. A fresh SSH session returned both disk
+    hashes. The separate 7c run resumed both idle Alpine and a spinning
+    vCPU, with wired pages down from 417024 to 415912.
+- **Wired memory, December 28 and 29.** The limit is still 200 pages.
+  - Four hours without HVF or QEMU, with `tools/metal-rung.sh since`
+    polling over SSH and `~/metal/control-no-hvf/sample.sh` collecting
+    `vm_stat` and `sudo zprint`, went from 414985 to 415273 wired pages
+    (+288). The page_tables count rose from 12053 to 12325 (+272).
+    The ZFS ARC and SPL counters and network buffer size were unchanged.
+  - Laptop 6c with `sudo dtrace -q -x dynvarsize=16m -s full.d 7018` in
+    `~/metal/trace-clock` failed on wired memory alone (452303 to
+    454779, +2476). All 3710 results matched, including 354 compiles.
+    All 240 probes passed, with no interrupt-off window over 1 ms in
+    47772380 entries. Over the VM lifetime DTrace counted 276 page
+    allocations and frees, 25 pins and unpins totaling 2717659136 bytes
+    each way, 577 successful prepares and completes, and 303 direct
+    heap allocations and frees with HVF as the first caller on the
+    QEMU thread stacks. Counts alone cannot exclude indirect leaks.
+  - Summing current sizes in `before.zprint` and `after.zprint` gave
+    +9954 KiB against +9904 KiB wired. Filesystem zones (HFS, vnodes,
+    UBC, cluster I/O, decmpfs and vnode pagers) grew 5522 KiB and page
+    tables grew 1712 KiB. These are separate host-wide samples. A short
+    `bash ~/metal/check-files.sh` repeat saw HFS.node in use go from
+    107118 at boot to 107122 after shutdown.
+  - A diagnostic 4-hour run with minute `zprint` sampling and a 4-minute
+    DTrace `vnode_create`/`hfs_getnewvnode` window found `mds_stores`
+    (Spotlight) creating 166 HFS vnodes and removing 153 files in that
+    window while QEMU had none. Moving live endurance and metal-rung logs
+    into `~/endurance.noindex` and `~/metal/live.noindex` (`2fed4a9`,
+    source `f723bf7a7c92`, which also includes the forward-TSC shift fix
+    in `3e3fbe2`) eliminated the excess wired growth.
+- **Final laptop ladder, 2026-12-29** (commit `2fed4a9`, source
+  `f723bf7a7c92`). Every rung `1`, `2`, `3a`, `3b`, `4`, `5`, `6a`, `6b`,
+  `6c`, `7a`, `7b`, and `7c` passed on `MacBookPro10,1` (Mavericks 10.9.5).
+  - `4`: both 10,000-iteration FPU soaks passed (3,561 busy-CPU
+    computations, 0 wrong); 879 beside-it FP checks right, 0 wrong;
+    wired pages 407,470 to 407,066.
+  - `6c`: 3,467 results, 0 wrong (333 compiles); 0 kext warnings; 0 bad
+    guest lines; clock drift changed by 0.427 s over 5 samples (error up
+    to 0.001 s); 240/240 probes succeeded (max 61 s apart); 44,832,893
+    entries with 0 interrupt-off windows over 1 ms; wired pages 429,245
+    to 429,409 (+164, PASS); page tables 12,282 to 12,335 (+53); outer
+    wired pages 429,780 to 429,693 (-87). Three `kalloc` zones
+    (`kalloc.16`, `kalloc.64`, `kalloc.256`) grew across all samples, so
+    the automatic DTrace follow-up ran and passed: 2,955,637 ioctls in
+    60 s (50,989 vCPU runs), no `kalloc` or `zalloc` inside.
+  - `7c`: sleep/wake passed with no kext, no VM, idle Alpine (both
+    disk-read SHA-256 hashes matched), and a spinning vCPU (122,382 to
+    124,277 entries in 2 s); wired pages 430,487 to 429,623.
+  - `7a` and `7b`: passed alongside Fusion's kexts and a busy Fusion VM
+    (`R 1322 W 0 up 161 oops 0`); wired pages 430,687 to 429,989 (`7a`)
+    and 496,766 to 496,940 (`7b`).
+  - Restored with `tools/metal-prep.sh magical-mattress off`.
 - **OPEN after metal check 1 on the laptop.**
   - Everything above on the MacPro6,1: 12 threads, most of them idle. Put off
     until just before the first release (maintainer, 2026-12-27).
