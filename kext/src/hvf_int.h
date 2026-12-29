@@ -101,7 +101,24 @@
 #define VAPIC_TPR              0x80
 #define HVF_NSWMSR             6
 
+static inline int vmx_vmread(uint64_t field, uint64_t *val) {
+    uint8_t fail; uint64_t v = 0;
+    __asm__ __volatile__("vmread %2, %1; setna %0"
+                         : "=&q"(fail), "+r"(v) : "r"(field) : "cc");
+    *val = v;
+    return fail;
+}
+static inline int vmx_vmwrite(uint64_t field, uint64_t val) {
+    uint8_t fail;
+    __asm__ __volatile__("vmwrite %1, %2; setna %0"
+                         : "=&q"(fail) : "r"(val), "r"(field) : "cc");
+    return fail;
+}
+
+#include "hvf_tsc.h"
+
 struct hvf_vcpu {
+    struct hvf_tsc tsc;
     int             used;
     struct hvf_page vmcs;
     uint64_t        gpr[HVF_NGPR];
@@ -171,20 +188,6 @@ static inline uint64_t vmx_vmptrst(void) {
     __asm__ __volatile__("vmptrst %0" : "=m"(pa) : : "cc", "memory");
     return pa;
 }
-static inline int vmx_vmread(uint64_t field, uint64_t *val) {
-    uint8_t fail; uint64_t v = 0;
-    __asm__ __volatile__("vmread %2, %1; setna %0"
-                         : "=&q"(fail), "+r"(v) : "r"(field) : "cc");
-    *val = v;
-    return fail;
-}
-static inline int vmx_vmwrite(uint64_t field, uint64_t val) {
-    uint8_t fail;
-    __asm__ __volatile__("vmwrite %1, %2; setna %0"
-                         : "=&q"(fail) : "r"(val), "r"(field) : "cc");
-    return fail;
-}
-
 /* type 1 flushes mappings made with one EPTP, type 2 with all of them. */
 static inline int vmx_invept(uint64_t type, uint64_t eptp) {
     struct { uint64_t eptp, zero; } desc = { eptp, 0 };
@@ -201,6 +204,8 @@ static inline struct hvf_vcpu *hvf_vcpu_get(struct hvf_vm *vm, uint32_t vcpu) {
 }
 
 /* hvf_vmx.c */
+int  hvf_tsc_sync(struct hvf_vcpu *v);
+int  hvf_tsc_msr(struct hvf_vcpu *v, uint64_t *value, int write);
 int  hvf_vmcs_enter(struct hvf_vcpu *v);
 void hvf_vmcs_leave(struct hvf_vcpu *v);
 

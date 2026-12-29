@@ -23,10 +23,56 @@ void hvf_vmcs_leave(struct hvf_vcpu *v) {
     (void)ml_set_interrupts_enabled(v->saved_intr);
 }
 
+/* Mavericks x86_64, xnu-2422 osfmk/i386/tsc.c. Verified with
+   otool -tvV -p _tsc_get_info /mach_kernel on 13F34 and 13F1911:
+   frequency at 0x10, nanoseconds-to-ticks at 0x20, last store 0x48. */
+struct tsc_info {
+    uint64_t bus_t2n, bus_n2t, hz, t2n, n2t, granularity, bus2tsc, bus_hz;
+    uint32_t ratio, min_ratio, max_ratio;
+};
+extern void tsc_get_info(struct tsc_info *);
+static uint64_t ticks_per_ms, ns_to_ticks;
+
+static uint64_t ordered_tsc(void) {
+    uint32_t lo, hi;
+    __asm__ __volatile__("lfence; rdtsc; lfence" : "=a"(lo), "=d"(hi) :: "memory");
+    return ((uint64_t)hi << 32) | lo;
+}
+
+/* The host may restart its TSC at wake. Mach time excludes sleep.
+   Use a bounded sample while this CPU cannot sleep or migrate. */
+int hvf_tsc_sync(struct hvf_vcpu *v) {
+    for (int i = 0; i < 3; i++) {
+        uint64_t before = ordered_tsc();
+        uint64_t ns = mach_absolute_time();
+        uint64_t after = ordered_tsc();
+        if (after - before < ticks_per_ms)
+            return hvf_tsc_update(&v->tsc, ns_to_ticks, ticks_per_ms, before, ns, after);
+    }
+    return 1;
+}
+
+int hvf_tsc_msr(struct hvf_vcpu *v, uint64_t *value, int write) {
+    if (hvf_vmcs_enter(v)) return 1;
+    int fail = hvf_tsc_sync(v);
+    if (!fail && write) fail = vmx_vmwrite(VMCS_TSC_OFFSET, *value - ordered_tsc());
+    if (!fail && !write) {
+        fail = vmx_vmread(VMCS_TSC_OFFSET, value);
+        if (!fail) *value += ordered_tsc();
+    }
+    hvf_vmcs_leave(v);
+    return fail;
+}
+
 static lck_grp_t *hvf_grp;
 
 int hvf_vmx_global_init(void) {
     if (!hvf_lock_open()) return 1;     /* before anything touches VMX */
+    struct tsc_info info;
+    tsc_get_info(&info);
+    ticks_per_ms = info.hz / 1000;
+    ns_to_ticks = info.n2t;
+    if (!ticks_per_ms || !ns_to_ticks) return 1;
     hvf_grp = lck_grp_alloc_init("hvf.vm", LCK_GRP_ATTR_NULL);
     if (!hvf_grp) return 1;
     if (host_vmxon(FALSE) != VMX_OK) { lck_grp_free(hvf_grp); hvf_grp = NULL; return 1; }
@@ -245,7 +291,9 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
            controls; without them the write fails and nothing reads it. */
         if (hvf_vmcs_enter(v)) { hvf_page_free(&v->vmcs); return 1; }
         (void)vmx_vmwrite(VMCS_GUEST_EFER, 0);
+        fail = vmx_vmwrite(VMCS_TSC_OFFSET, 0) || hvf_tsc_sync(v);
         hvf_vmcs_leave(v);
+        if (fail) { hvf_page_free(&v->vmcs); return 1; }
         if (hvf_msr_init(v)) { hvf_page_free(&v->vmcs); return 1; }
         if (hvf_fpu_init(v)) { hvf_msr_fini(v); hvf_page_free(&v->vmcs); return 1; }
         if (hvf_page_alloc(&v->vapic)) {
@@ -277,7 +325,8 @@ int hvf_vmx_vmcs_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_t
     if (hvf_field_is_kext_owned(field)) { *val = 0; return 0; }
     if (hvf_synth_read(v, field, val)) return 0;
     if (hvf_vmcs_enter(v)) return 1;
-    fail = vmx_vmread(field, val);
+    fail = ((field & ~1u) == VMCS_TSC_OFFSET && hvf_tsc_sync(v))
+        || vmx_vmread(field, val);
     hvf_vmcs_leave(v);
     return fail;
 }
@@ -295,7 +344,8 @@ int hvf_vmx_vmcs_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t field, uint64_
     if (field == VMCS_CR0_MASK) val |= CR0_NW_CD;
     if (field == VMCS_GUEST_CR0) val &= ~CR0_NW_CD;
     if (hvf_vmcs_enter(v)) return 1;
-    fail = vmx_vmwrite(field, val);
+    fail = ((field & ~1u) == VMCS_TSC_OFFSET && hvf_tsc_sync(v))
+        || vmx_vmwrite(field, val);
     hvf_vmcs_leave(v);
     return fail;
 }

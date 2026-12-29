@@ -6,6 +6,7 @@
 #   +0x50  RDMSR of the MSR in ECX into RAX, halt
 #   +0x60  store RAX in DR0, halt
 #   +0x70  WRMSR of EDX:EAX to the MSR in ECX, halt
+#   +0x80  return RDTSC in RAX, halt
     .section __DATA,__const
     .globl _guest_long_start, _guest_long_end
     .p2align 6
@@ -32,5 +33,10 @@ _guest_long_start:
     hlt
     .p2align 4, 0xf4
     wrmsr
+    hlt
+    .p2align 4, 0xf4
+    rdtsc
+    shlq $32, %rdx
+    orq %rdx, %rax
     hlt
 _guest_long_end:

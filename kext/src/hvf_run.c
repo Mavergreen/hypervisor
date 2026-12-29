@@ -325,6 +325,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
         return 1;
     }
 
+    bad |= hvf_tsc_sync(v);
     bad |= hvf_ctl_apply_all();
     /* Same rules as hvf_vmx_vmcs_write, for fields never written. */
     bad |= vmx_vmread(VMCS_ACTIVITY, &activity);

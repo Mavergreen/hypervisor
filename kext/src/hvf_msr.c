@@ -58,12 +58,6 @@ static int msr_value_ok(uint32_t msr, uint64_t v) {
     }
 }
 
-static inline uint64_t rdtsc(void) {
-    uint32_t lo, hi;
-    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
-    return ((uint64_t)hi << 32) | lo;
-}
-
 int hvf_msr_init(struct hvf_vcpu *v) {
     if (hvf_page_alloc(&v->msr_bitmap)) return 1;
     memset(v->msr_bitmap.va, 0xff, 0x1000);     /* every RDMSR and WRMSR exits */
@@ -99,11 +93,7 @@ int hvf_vmx_msr_read(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t *v
     if (!v) return 1;
     if (i >= 0) { *val = v->msr_guest[i]; return 0; }
     if (field) return hvf_vmx_vmcs_read(vm, vcpu, field, val);
-    if (msr == MSR_TSC) {
-        if (hvf_vmx_vmcs_read(vm, vcpu, VMCS_TSC_OFFSET, val)) return 1;
-        *val += rdtsc();
-        return 0;
-    }
+    if (msr == MSR_TSC) return hvf_tsc_msr(v, val, 0);
     return 1;
 }
 int hvf_vmx_msr_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t val) {
@@ -116,7 +106,7 @@ int hvf_vmx_msr_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t msr, uint64_t v
     if (i >= 0) { v->msr_guest[i] = val; return 0; }
     if (field) return hvf_vmx_vmcs_write(vm, vcpu, field, val);
     /* Takes effect if the client turns TSC offsetting on. */
-    if (msr == MSR_TSC) return hvf_vmx_vmcs_write(vm, vcpu, VMCS_TSC_OFFSET, val - rdtsc());
+    if (msr == MSR_TSC) return hvf_tsc_msr(v, &val, 1);
     return 1;
 }
 

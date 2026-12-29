@@ -49,6 +49,28 @@ void t_long(void) {
     CHECK(OK(hv_vcpu_read_register(vcpu, HV_X86_R15, &v)) && v == 0x1122334455667788ull,
           "long: a 64-bit constant reached R15");
 
+    if (!oracle) {
+        uint64_t controls = 0;
+        CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x4002, &controls)), "long: read primary controls");
+        vmw(vcpu, 0x4002, controls | (1u << 3));
+        for (int shift = 48; shift >= 40; shift -= 8) {
+            uint64_t start = 1ull << shift;
+            CHECK(OK(hv_vcpu_write_msr(vcpu, 0x10, start))
+                  && run_at(vcpu, CODE + 0x80) == 12
+                  && OK(hv_vcpu_read_register(vcpu, HV_X86_RAX, &rax))
+                  && OK(hv_vcpu_read_msr(vcpu, 0x10, &tsc))
+                  && start <= rax && rax <= tsc && tsc - start < (1ull << 36),
+                  shift == 48 ? "long: guest RDTSC follows the client clock"
+                              : "long: client can set the guest clock backwards");
+        }
+        vmw(vcpu, 0x2010, 0x123456789abcdef0ull);
+        vmw(vcpu, 0x2011, 42);
+        CHECK(OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x2010, &tsc)) && tsc == 0x2a9abcdef0ull,
+              "long: high offset write preserves the low half");
+        vmw(vcpu, 0x2010, 0);
+        vmw(vcpu, 0x4002, controls);
+    }
+
     /* Every MSR the framework keeps for the guest reads back. */
     static const struct { uint32_t msr; const char *name; uint64_t val; } msrs[] = {
         { MSR_STAR, "STAR", 0x0023001000000000ull }, { MSR_LSTAR, "LSTAR", 0xffffffff81000000ull },
