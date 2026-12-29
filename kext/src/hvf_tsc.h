@@ -18,7 +18,7 @@ static inline int hvf_tsc_update(struct hvf_tsc *c, uint64_t scale, uint64_t ms,
         uint64_t lost = c->bias - bias, offset;
         /* Only correct discontinuities of at least a millisecond.
            Follow forward jumps so they cannot hide a later reset. */
-        if (lost < ms || 0 - lost < ms) return 0;
+        if (lost < ms) return 0;
         if (!(lost >> 63)) {
             if (vmx_vmread(VMCS_TSC_OFFSET, &offset) ||
                 vmx_vmwrite(VMCS_TSC_OFFSET, offset + lost)) return 1;

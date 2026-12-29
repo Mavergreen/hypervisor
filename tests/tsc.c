@@ -29,7 +29,7 @@ int main(void) {
     offset = 0 - raw;
     assert(!hvf_tsc_update(&c, scale, ms, raw, ns, raw));
     raw += second; ns += 1000000000;
-    assert(!hvf_tsc_update(&c, scale, ms, raw, ns, raw+100));
+    assert(!hvf_tsc_update(&c, scale, ms, raw-50, ns, raw+50));
     assert(!writes && offset+raw == second);
     /* A delayed reading must never masquerade as a clock reset. */
     assert(hvf_tsc_update(&c, scale, ms, raw, ns+2000000, raw+2*ms));
@@ -60,6 +60,18 @@ int main(void) {
     assert(offset == 0);
     assert(!hvf_tsc_update(&c, scale, ms, 12*second, 12000000000ull, 12*second));
     assert(offset == 100*second);
+
+    /* A forward shift below the correction threshold still raises
+       the reference for a subsequent loss of more than one ms. */
+    c = (struct hvf_tsc){0, 0};
+    offset = 0;
+    assert(!hvf_tsc_update(&c, scale, ms, second, 1000000000, second));
+    raw = second + 3*ms/4;
+    assert(!hvf_tsc_update(&c, scale, ms, raw, 1000000000, raw));
+    assert(!offset);
+    raw -= 3*ms/2;
+    assert(!hvf_tsc_update(&c, scale, ms, raw, 1000000000, raw));
+    assert(offset == 3*ms/2);
 
     /* Reproduce the laptop samples. */
     c = (struct hvf_tsc){0, 0};
