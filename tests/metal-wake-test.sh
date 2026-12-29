@@ -46,7 +46,7 @@ echo 'echo workloads >> "$HOME/log"' > "$D/hvf/tests/alpine-work.sh"
 cp tools/metal-rung.sh "$D/hvf/tools/"
 sh tools/metal-rung.sh start 7c first
 n=0
-until grep -q '^RUNG FAIL:' "$D/metal/7c.out"; do
+until grep -q '^RUNG FAIL:' "$D/metal/live.noindex/7c.out"; do
     n=$((n + 1)); [ "$n" -lt 100 ] || exit 1
     sleep 1
 done
@@ -54,12 +54,12 @@ sh tools/metal-rung.sh since 7c 0 first | grep -q '^RUNG FAIL: .*disk'
 [ "$(sh tools/metal-rung.sh since 7c 0 old)" = 'BOOT stale' ]
 grep -q 'hvf_probe 100' "$D/log"
 grep -q '^workloads$' "$D/log"
-grep -q '^RUNG FAIL: .*disk' "$D/metal/7c.out"
+grep -q '^RUNG FAIL: .*disk' "$D/metal/live.noindex/7c.out"
 test ! -e "$D/up"
 test ! -e "$D/loaded"
 touch "$D/timeout"
 sh tools/metal-rung.sh run 7c test && exit 1
-grep -q '^RUNG FAIL: Alpine up' "$D/metal/7c.out"
+grep -q '^RUNG FAIL: Alpine up' "$D/metal/live.noindex/7c.out"
 test ! -e "$D/up"
 touch "$D/refuse" "$D/up"
 sh tools/metal-rung.sh run 7c test && exit 1

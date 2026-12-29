@@ -132,7 +132,7 @@ reset_target; m climb 7a;                               want "7a without them" 2
 m climb 6c;                                             want "6c after 7a" 0 "rung 6c: PASS" PASS
 set_state fusion yes; m climb 7b;                       want "7b without a VM" 2 "no virtual machine is running" PASS
 # Exercise the laptop-side log filter and launch check without a real kext.
-mkdir -p "$T/metal" "$T/bin"
+mkdir -p "$T/metal/live.noindex" "$T/bin"
 cat > "$T/bin/sudo" <<'F'
 #!/bin/sh
 [ "$2" = syslog ] || exit 1
@@ -152,7 +152,7 @@ echo 1 > "$T/status"
 n=$((n + 1))
 if there warnings 5 >/dev/null; then echo "ignored syslog failure"; bad=$((bad+1)); fi
 echo first > "$T/metal/5.id"
-echo "RUNG PASS" > "$T/metal/5.out"
+echo "RUNG PASS" > "$T/metal/live.noindex/5.out"
 n=$((n + 1))
 [ "$(there since 5 0 second)" = "AAA stale" ] || { echo "sent previous launch output"; bad=$((bad+1)); }
 echo pending > "$T/metal/5.pid"

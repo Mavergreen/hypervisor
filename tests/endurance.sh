@@ -6,7 +6,7 @@
 #   tests/endurance.sh report [DIR]    judge it: a line for each condition, then
 #                                      ENDURANCE PASS or ENDURANCE FAIL
 # The load is tests/endurance-run.sh; its logs are in the dev guest's
-# ~/endurance, which report copies to build/endurance first unless given DIR.
+# ~/endurance.noindex, which report copies to build/endurance first unless given DIR.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 on() { tools/on.sh "$1" 2>/dev/null; }
@@ -23,17 +23,17 @@ print "%d %.3f %.3f" % (a, t - (a + b) / 2, (b - a) / 2)'
 case ${1:-} in
 start)
     m=${2:?MINUTES}
-    on 'test ! -e endurance/running || ! kill -0 $(cat endurance/running) 2>/dev/null' ||
+    on 'test ! -e endurance.noindex/running || ! kill -0 $(cat endurance.noindex/running) 2>/dev/null' ||
         { echo "a run is going on"; exit 1; }
-    on 'rm -rf endurance; mkdir endurance' && on 'cat > endurance/reference' < alpine/reference || exit 1
-    host_clock | on 'cat >> endurance/host-clock'
-    on "cd hvf && { nohup env BASELINE=${BASELINE:-10} sh tests/endurance-run.sh $m > ~/endurance/run.log 2>&1 < /dev/null & }; sleep 2; kill -0 \$(cat ~/endurance/running)" ||
-        { on 'cat endurance/run.log'; exit 1; }
+    on 'rm -rf endurance.noindex; mkdir endurance.noindex' && on 'cat > endurance.noindex/reference' < alpine/reference || exit 1
+    host_clock | on 'cat >> endurance.noindex/host-clock'
+    on "cd hvf && { nohup env BASELINE=${BASELINE:-10} sh tests/endurance-run.sh $m > ~/endurance.noindex/run.log 2>&1 < /dev/null & }; sleep 2; kill -0 \$(cat ~/endurance.noindex/running)" ||
+        { on 'cat endurance.noindex/run.log'; exit 1; }
     echo "started: $m minutes after ${BASELINE:-10} idle"
     exit ;;
 status)
-    host_clock | on 'cat >> endurance/host-clock'
-    on 'cd endurance && cat run.log; cut -d" " -f2,3 results.log | sort | uniq -c; tail -2 probe.log; cat host-clock
+    host_clock | on 'cat >> endurance.noindex/host-clock'
+    on 'cd endurance.noindex && cat run.log; cut -d" " -f2,3 results.log | sort | uniq -c; tail -2 probe.log; cat host-clock
         test -e ended && echo ended || echo running'
     exit ;;
 report) ;;
@@ -42,8 +42,8 @@ esac
 
 if [ $# -gt 1 ]; then d=$2; else
     d=build/endurance; mkdir -p $d
-    host_clock | on 'cat >> endurance/host-clock'
-    on 'tar cf - -C endurance .' | tar xf - -C $d
+    host_clock | on 'cat >> endurance.noindex/host-clock'
+    on 'tar cf - -C endurance.noindex .' | tar xf - -C $d
 fi
 cd "$d" || exit 1
 bad=0

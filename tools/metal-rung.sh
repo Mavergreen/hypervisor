@@ -12,11 +12,11 @@
 #   verify           checks the system volume
 #   run RUNG         the rung itself: "STEP name" before each step, at the end
 #                    "RUNG PASS" or "RUNG FAIL: why"
-M=${HOME:?}/metal REPORTS=/Library/Logs/DiagnosticReports
+M=${HOME:?}/metal R=${HOME:?}/metal/live.noindex REPORTS=/Library/Logs/DiagnosticReports
 export HVF_TARGET=local
 yes_if() { if "$@" > /dev/null 2>&1; then echo yes; else echo no; fi; }
 virtual() { sysctl -n machdep.cpu.features | tr ' ' '\n' | grep -qx VMM; }
-mkdir -p "$M"
+mkdir -p "$M" "$R"
 
 case ${1:-} in
 state)
@@ -38,7 +38,7 @@ unlocked) sh $HOME/hvf/tools/unlocked.sh 2>&1 ;;
 start)
     r=$2
     set -e
-    : > $M/$r.out; : > $M/$r.expected; date +%s > $M/$r.began
+    : > $R/$r.out; : > $M/$r.expected; date +%s > $M/$r.began
     # The detached child records its own PID before publishing the launch ID.
     id=${3:?launch identifier required}
     nohup sh "$HOME/hvf/tools/metal-rung.sh" run "$r" "$id" > /dev/null 2>&1 < /dev/null &
@@ -58,7 +58,7 @@ since)
     case $pid in ''|*[!0-9]*) echo "$boot pending"; exit 0 ;; esac
     kill -0 "$pid" 2>/dev/null && running=yes
     echo "$boot $running"
-    tail -c +$(($3 + 1)) $M/$r.out ;;
+    tail -c +$(($3 + 1)) $R/$r.out ;;
 warnings)
     began=$(cat "$M/$2.began") || exit 1
     messages=$(sudo -n syslog -F '$((Time)(sec)) $Message' -k Sender kernel -k Message S 'hvf:' -k Time ge "$began") || exit 1
@@ -81,17 +81,17 @@ rc=$?
 
 cd $HOME/hvf || exit 1
 . tools/wired.sh
-exec > $M/$r.out 2>&1
+exec > $R/$r.out 2>&1
 P="sudo -n ./probe/hvf_probe" K=/tmp/hvf-load/hvf.kext work= loads=
 if virtual; then soak=300 long=${METAL_LONG:-20}; else soak=10000 long=${METAL_LONG:-240}; fi
 
 # To the platter: a reset must not take the name of the step with it.
-flush() { /usr/bin/python -c 'import fcntl, sys; fcntl.fcntl(open(sys.argv[1], "a"), 51)' $M/$r.out; }
+flush() { /usr/bin/python -c 'import fcntl, sys; fcntl.fcntl(open(sys.argv[1], "a"), 51)' $R/$r.out; }
 stop() { [ -z "$work$loads" ] || kill $work $loads 2> /dev/null; work= loads=; }
 alpine= spinner=
 stop_spin() {
     [ -n "$spinner" ] || return 0
-    pid=$(head -1 "$M/spin.out")
+    pid=$(head -1 "$R/spin.out")
     case $pid in ''|*[!0-9]*) return 1 ;; esac
     [ "$(ps -p "$pid" -o command=)" = "./probe/hvf_probe --spin" ] || return 1
     sudo -n kill -9 "$pid" || return 1
@@ -110,15 +110,15 @@ trap 'fail "interrupted"' INT TERM HUP
 say() { echo "STEP $*"; flush; }
 step() { what=$1; shift; say "$what"; "$@" || fail "$what"; }
 loaded() { kextstat | grep -q com.schmonz.hvf; }
-load() { loaded || make load HVF_VMX_IMPL=real > $M/load.out 2>&1 || { tail -5 $M/load.out; return 1; }; }
+load() { loaded || make load HVF_VMX_IMPL=real > $R/load.out 2>&1 || { tail -5 $R/load.out; return 1; }; }
 unload() { ! loaded || { sudo -n kextunload -b com.schmonz.hvf && ! loaded; }; }
 wired() { vm_stat | awk '/Pages wired down/ { sub(/\./, "", $4); print $4 }'; }
-probe() { $P "$@" > $M/probe.out 2>&1; rc=$?; grep -v '^PASS' $M/probe.out | grep .; return $rc; }
+probe() { $P "$@" > $R/probe.out 2>&1; rc=$?; grep -v '^PASS' $R/probe.out | grep .; return $rc; }
 # Another process's floating point, beside everything the rung does.
 sums() { awk 'BEGIN { for (i = 1; i < 200000; i++) { s += sin(i) * sqrt(i); t = t * 0.999 + s / i } printf "%.17g %.17g\n", s, t }'; }
 beside() {
     ref=$(sums)
-    while :; do if [ "$(sums)" = "$ref" ]; then echo right; else echo wrong; fi; sleep 2; done >> $M/$r.sums
+    while :; do if [ "$(sums)" = "$ref" ]; then echo right; else echo wrong; fi; sleep 2; done >> $R/$r.sums
 }
 busy() { i=0; while [ $i -lt $(sysctl -n hw.logicalcpu) ]; do yes > /dev/null & loads="$loads $!"; i=$((i + 1)); done; }
 # Sleeps for about a minute; the clock wakes it. A wake by the clock may be a
@@ -145,14 +145,14 @@ wake_read() {
 
 # Kernel arguments for Alpine on this machine, if it needs its own.
 [ ! -e $M/kargs ] || export ALPINE_KARGS="$(cat $M/kargs)"
-: > $M/activity
+: > $R/activity
 echo "rung $r on $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), $(date)"
 say "before"
 unload || fail "a kext from before does not unload"
 # The first sleep since a boot leaves the system itself holding more memory.
 [ "$r" != 7c ] || { echo "wired pages before any sleep of ours: $(wired)"; nap "with no kext"; sleep 20; }
 wired_settle || fail "wired pages never settled"
-w0=$(wired); : > $M/$r.sums; beside & work=$!
+w0=$(wired); : > $R/$r.sums; beside & work=$!
 
 case $r in
 1)
@@ -176,8 +176,8 @@ case $r in
 3b)
     step "load" load
     for t in star dr; do
-        if grep -q "^$t-guest: .*: accepted" $M/3a.out; then step "the kext loads a doubtful $t" $P --risky $t-kext
-        elif grep -q "^$t-guest: .*: faulted" $M/3a.out; then say "skipped: no guest can store a doubtful $t here"
+        if grep -q "^$t-guest: .*: accepted" $R/3a.out; then step "the kext loads a doubtful $t" $P --risky $t-kext
+        elif grep -q "^$t-guest: .*: faulted" $R/3a.out; then say "skipped: no guest can store a doubtful $t here"
         else fail "3a.out does not say what became of $t"; fi
     done ;;
 4)
@@ -201,16 +201,16 @@ case $r in
     step "QEMU killed during a disk write" sh tests/alpine-kill.sh ;;
 6c)
     step "endurance, $long minutes" sh tests/endurance.sh start $long
-    while kill -0 $(cat $HOME/endurance/running 2> /dev/null) 2> /dev/null; do
-        sleep 60; echo "$(date +%T) $(wc -l < $HOME/endurance/results.log 2> /dev/null | tr -d ' ') results"
+    while kill -0 $(cat $HOME/endurance.noindex/running 2> /dev/null) 2> /dev/null; do
+        sleep 60; echo "$(date +%T) $(wc -l < $HOME/endurance.noindex/results.log 2> /dev/null | tr -d ' ') results"
     done
     say "the report"
-    if ! sh tests/endurance.sh report > $M/report 2>&1; then
-        cat $M/report
-        [ "$(grep '^FAIL' $M/report | cut -d: -f2)" = " zones" ] || fail "the report"
+    if ! sh tests/endurance.sh report > $R/report 2>&1; then
+        cat $R/report
+        [ "$(grep '^FAIL' $R/report | cut -d: -f2)" = " zones" ] || fail "the report"
         # Zones alone: is it the kext? Counted, not guessed.
         step "allocations inside the kext" sh tests/ioctl-alloc.sh
-    else cat $M/report; fi ;;
+    else cat $R/report; fi ;;
 7a|7b)
     step "load" load
     step "the probe 100 times" probe 100
@@ -235,10 +235,10 @@ case $r in
     step "Alpine down" sh tools/alpine.sh down hvf
     alpine=
     say "a spinning vcpu"
-    sudo -n sh -c 'echo $$; exec ./probe/hvf_probe --spin' > "$M/spin.out" 2>&1 &
+    sudo -n sh -c 'echo $$; exec ./probe/hvf_probe --spin' > "$R/spin.out" 2>&1 &
     spinner=$!
     sleep 2
-    grep -qx spinning "$M/spin.out" || fail "the probe did not start spinning"
+    grep -qx spinning "$R/spin.out" || fail "the probe did not start spinning"
     nap "with a spinning vcpu"
     a=$(sysctl -n kern.hvf.entries); sleep 2; b=$(sysctl -n kern.hvf.entries)
     echo "entries $a, 2 s later $b"
@@ -252,7 +252,7 @@ esac
 step "unload" unload
 stop
 say "after"
-right=$(grep -c right $M/$r.sums) wrong=$(grep -c wrong $M/$r.sums)
+right=$(grep -c right $R/$r.sums) wrong=$(grep -c wrong $R/$r.sums)
 echo "$right floating-point results beside it right, $wrong wrong"
 [ $wrong -eq 0 ] && [ $right -ge 1 ] || fail "another process's floating point"
 wired_settle || fail "wired pages never settled"

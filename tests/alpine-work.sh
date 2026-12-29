@@ -35,8 +35,8 @@ judge_it() {
     else echo "ok $1 ($4 s)"; fi
 }
 timed() { perl tools/timed.pl "$@"; }
-# For tools/watch.sh, where there is a ~/metal: what is going on now.
-activity() { tools/alpine.sh on $accel "[ ! -d \$HOME/metal ] || echo \"\$(date +%T) $*\" >> \$HOME/metal/activity" || true; }
+# For tools/watch.sh, where there is a ~/metal/live.noindex: what is going on now.
+activity() { tools/alpine.sh on $accel "[ ! -d \$HOME/metal/live.noindex ] || echo \"\$(date +%T) $*\" >> \$HOME/metal/live.noindex/activity" || true; }
 # work NAME LIMIT [ARGS]: run /work/NAME in the guest and judge it.
 work() {
     n=$1 l=${LIMIT:-$2}; shift 2

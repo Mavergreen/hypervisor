@@ -2,10 +2,10 @@
 # usage: tests/endurance-run.sh MINUTES   (in the dev guest, from the tree's
 # top, kext built; tests/endurance.sh starts it)
 # Loads an Alpine guest under hvf for MINUTES and logs what
-# tests/endurance.sh report judges to ~/endurance. BASELINE is how many idle
+# tests/endurance.sh report judges to ~/endurance.noindex. BASELINE is how many idle
 # minutes come first (default 10).
 export HVF_TARGET=local
-L=$HOME/endurance A=tools/alpine.sh
+L=$HOME/endurance.noindex A=tools/alpine.sh
 minutes=$1
 ntp=/System/Library/LaunchDaemons/org.ntp.ntpd.plist
 say() { echo "$(date +%T) $*"; }
@@ -75,11 +75,11 @@ end=$(($(date +%s) + minutes * 60))
 
 # work NAME [ARG]: one iteration; "time name status last-line" to the log.
 work() {
-    [ ! -d $HOME/metal ] || echo "$(date +%T) start $1" >> $HOME/metal/activity
+    [ ! -d $HOME/metal/live.noindex ] || echo "$(date +%T) start $1" >> $HOME/metal/live.noindex/activity
     t0=$(date +%s)
     out=$(perl tools/timed.pl 3600 $A ssh hvf "/work/$*" < /dev/null 2>&1); rc=$?
     echo "$(date +%s) $1 $rc $(echo "$out" | tail -1)" >> $L/results.log
-    [ ! -d $HOME/metal ] || echo "$(date +%T) end $1 $(($(date +%s) - t0)) status $rc" >> $HOME/metal/activity
+    [ ! -d $HOME/metal/live.noindex ] || echo "$(date +%T) end $1 $(($(date +%s) - t0)) status $rc" >> $HOME/metal/live.noindex/activity
 }
 (while [ $(date +%s) -lt $end ]; do work compile; done) & one=$!
 (while [ $(date +%s) -lt $end ]; do work net-out $(cat $port); work disk-write; done) & two=$!

@@ -13,9 +13,9 @@ import glob, os, re, subprocess, time
 home = os.path.expanduser("~")
 seen, last = {}, None
 def files():
-    out = sorted(glob.glob(home + "/metal/*.out"), key=os.path.getmtime)
-    rungs = [f for f in out if os.path.basename(f) not in ("load.out", "probe.out")][-1:]
-    return [("rung", f) for f in rungs] + [("work", home + "/metal/activity"),
+    out = sorted(glob.glob(home + "/metal/live.noindex/*.out"), key=os.path.getmtime)
+    rungs = [f for f in out if os.path.basename(f) not in ("load.out", "probe.out", "spin.out")][-1:]
+    return [("rung", f) for f in rungs] + [("work", home + "/metal/live.noindex/activity"),
         ("alpine", "/private/var/tmp/hvf-alpine-run/console"),
         ("install", "/private/var/tmp/hvf-alpine-install/live"), ("install", "/private/var/tmp/hvf-alpine-install/disk"),
         ("linux", home + "/qemu/out")]
