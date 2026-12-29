@@ -92,6 +92,17 @@ check zones "${t%% *}" "${t#* }"
 
 a=$(cat wired.before 2>/dev/null) b=$(cat wired.after 2>/dev/null)
 [ -n "$a" ] && [ -n "$b" ] && [ $((b - a)) -le 200 ]; check wired $? "${a:-no} pages before, ${b:-none} after"
+# Diagnostic only. vm_stat and zprint are separate, host-wide snapshots.
+if have before.zprint after.zprint; then
+    awk '$1 == "page_tables" && $2 == 4096 && $7 ~ /^[0-9]+$/ {
+        pages[FILENAME] = $7; seen[FILENAME]++
+    } END {
+        if (seen[ARGV[1]] == 1 && seen[ARGV[2]] == 1) {
+            a = pages[ARGV[1]]; b = pages[ARGV[2]]
+            printf "INFO: page_tables: %d to %d pages (%+d)\n", a, b, b-a
+        }
+    }' before.zprint after.zprint
+fi
 # A probe is due every 60 s. Longer without one could hide a second failure.
 t=$(awk -v m="$(cat minutes 2>/dev/null)" '
     { if (!n++) first = $1; else if ($1 - last > gap) gap = $1 - last; last = $1

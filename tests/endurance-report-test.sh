@@ -50,6 +50,17 @@ good; for i in 1 2 3 4 5; do sed -i '' 's/\.5 /. /' "$W/d/sample-$i.clock"; done
 good; for i in 1 2 3 4 5; do printf 'kalloc.16 500\nkalloc.64 %s\nvm.pages 900\n' $((100 + i)) > "$W/d/sample-$i.zones"; done; expect "a leaking zone" zones
 good; for i in 1 2 3 4 5; do printf 'kalloc.16 500\nvm.pages %s\n' $((900 + i)) > "$W/d/sample-$i.zones"; done; expect "vm.pages growing" zones
 good; echo 65201 > "$W/d/wired.after"; expect "wired memory left" wired
+# An increase accounted for numerically by page tables still fails.
+echo 'page_tables 4096 4000K 10000K 1000 2500 1000' > "$W/d/before.zprint"
+echo 'page_tables 4096 4804K 10000K 1201 2500 1201' > "$W/d/after.zprint"
+expect "page tables also grew" wired
+echo "$out" | grep -q '^INFO: page_tables: 1000 to 1201 pages (+201)' ||
+    { echo "no page-table measurement"; bad=$((bad + 1)); }
+echo 'page_tables 4096 truncated' > "$W/d/after.zprint"
+expect "truncated optional snapshot" wired
+if echo "$out" | grep -q '^INFO: page_tables:'; then
+    echo "reported a truncated reading"; bad=$((bad + 1))
+fi
 good; echo 64000 > "$W/d/wired.after"; expect "less wired than before" ""
 good; printf '14340 fail\n14400 fail\n' >> "$W/d/probe.log"; expect "two probes failed in a row" probe
 good; sed -i '' '100,101d' "$W/d/probe.log"; expect "three minutes without a probe" probe

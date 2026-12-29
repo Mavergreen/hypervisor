@@ -10,6 +10,12 @@ minutes=$1
 ntp=/System/Library/LaunchDaemons/org.ntp.ntpd.plist
 say() { echo "$(date +%T) $*"; }
 wired() { vm_stat | awk '/Pages wired down/ { sub(/\./, "", $4); print $4 }'; }
+memory() {
+    wired > "$L/wired.$1"
+    sudo -n zprint > "$L/$1.zprint"
+    netstat -m > "$L/$1.network"
+    sysctl kstat.spl.misc.spl_misc.os_mem_alloc kstat.zfs.misc.arcstats.size > "$L/$1.zfs" 2>/dev/null || :
+}
 echo $$ > $L/running
 echo $minutes > $L/minutes
 www=
@@ -60,7 +66,7 @@ END
 say "idle for ${BASELINE:-10} minutes"
 sleep $((${BASELINE:-10} * 60))
 sample 0
-wired > $L/wired.before
+memory before
 $A up hvf || { [ $? -eq 3 ] || $A kill hvf; echo 1 > $L/ended; exit 1; }
 port=$L/port
 (cd $HOME/alpine && exec /usr/bin/python $HOME/hvf/tools/www.py $port) > $L/www.log 2>&1 & www=$!
@@ -102,7 +108,7 @@ wait $one $two $three $four
 perl tools/timed.pl 50 $A ssh hvf dmesg < /dev/null >> $L/alpine.log
 rc=0; $A down hvf || rc=1
 sleep 30
-wired > $L/wired.after
+memory after
 # From the system's log, since dmesg keeps only the last 16 KB. No load line
 # means that the log does not reach back to the start.
 sudo syslog -k Sender kernel -k Message S 'hvf:' -k Time ge $began |
