@@ -1,8 +1,9 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/lock-test.sh   (in the dev guest, from the tree's top)
-# The real kext must refuse a machine nobody opened, however it is loaded.
-# Built with HVF_LOCK_TEST=1 it takes this virtual machine for a real one.
-# Leaves the ordinary real kext loaded and no lock file.
+# spec: HYPERVISOR.md -- The real kext must refuse a machine nobody opened, however it is loaded.
+#   Built with HVF_LOCK_TEST=1 it takes this virtual machine for a real one.
+#   Leaves the ordinary real kext loaded and no lock file.
 K=/tmp/hvf-lock/hvf.kext F=/etc/hvf-metal-ok
 sysctl -n machdep.cpu.features | tr ' ' '\n' | grep -qx VMM || { echo "FAIL: only for a virtual machine"; exit 1; }
 [ ! -e $F ] || { echo "FAIL: $F is there already"; exit 1; }
@@ -14,7 +15,7 @@ try() {         # loads directly, says whether it stayed, unloads
     if kextstat | grep -q com.schmonz.hvf; then echo loaded; else echo refused; fi
     sudo kextunload -b com.schmonz.hvf > /dev/null 2>&1
 }
-# The log is a 16 KB ring: a count of its lines need not grow.
+# spec: HYPERVISOR.md -- The log is a 16 KB ring: a count of its lines need not grow.
 last_line() { sudo dmesg | grep '^hvf: ' | tail -1 | cut -c1-31; }
 trap 'sudo rm -rf $F /tmp/hvf-lock /tmp/hvf-lock-file; make unload load HVF_VMX_IMPL=real > /dev/null 2>&1' EXIT
 sudo kextunload -b com.schmonz.hvf 2> /dev/null

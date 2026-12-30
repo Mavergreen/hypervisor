@@ -1,14 +1,15 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tools/metal.sh TARGET climb RUNG     run one rung there, judge and record it
 #        tools/metal.sh TARGET follow         take up a rung whose runner or contact was lost
 #        tools/metal.sh TARGET explain TEXT   record why it reset; then
 #                                             the ladder may go on
 #        tools/metal.sh TARGET status         the log's last lines
-# TARGET is what HVF_TARGET means to tools/on.sh. Rungs: 1 2 3a 3b 4 5 6a 6b 6c
-# 7a 7b 7c; tools/metal-rung.sh says what each does. Nothing is ever retried
-# here. The log is build/metal/TARGET/log, a line for each event: time, rung,
-# hash of the kext's and probe's source, the target's boot session, event, text.
-# Exit status: 0 passed, 1 failed or reset, 2 refused, 4 contact lost.
+# spec: HYPERVISOR.md -- TARGET is what HVF_TARGET means to tools/on.sh. Rungs: 1 2 3a 3b 4 5 6a 6b 6c
+#   7a 7b 7c; tools/metal-rung.sh says what each does. Nothing is ever retried
+#   here. The log is build/metal/TARGET/log, a line for each event: time, rung,
+#   hash of the kext's and probe's source, the target's boot session, event, text.
+#   Exit status: 0 passed, 1 failed or reset, 2 refused, 4 contact lost.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 RUNGS="1 2 3a 3b 4 5 6a 6b 6c 7a 7b 7c"
@@ -20,18 +21,18 @@ export HVF_TARGET=$target
 S=build/metal/$target L=build/metal/$target/log
 mkdir -p "$S"
 
-# at VERB ARGS: asks tools/metal-rung.sh there. Sent along, so it needs no tree.
+# spec: HYPERVISOR.md -- at VERB ARGS: asks tools/metal-rung.sh there. Sent along, so it needs no tree.
 at() { tools/on.sh "sh -s $*" < tools/metal-rung.sh 2> /dev/null; }
 refuse() { echo "refused: $*"; exit 2; }
 hash() { for d in kext shim common probe; do git rev-parse HEAD:$d || exit 1; done | shasum | cut -c1-12; }
-# note EVENT TEXT: on disk before anything else happens.
+# spec: HYPERVISOR.md -- note EVENT TEXT: on disk before anything else happens.
 note() {
     echo "$(date +%Y-%m-%dT%H:%M:%S) $rung $src $session $1 $2" >> $L
     /usr/bin/python -c 'import fcntl, sys; fcntl.fcntl(open(sys.argv[1], "a"), 51)' $L 2> /dev/null || sync
     case $1 in PASS|FAIL|RESET|LOST) echo "rung $rung: $1${2:+: $2}" ;; esac
 }
 last() { awk -v f="$1" 'END { print $f }' $L 2> /dev/null; }
-# The latest event of rung $1 with this source.
+# spec: HYPERVISOR.md -- The latest event of rung $1 with this source.
 result() { awk -v r="$1" -v h="$src" '$2 == r && $3 == h && $5 != "EXPLAIN" { e = $5 } END { print e }' $L 2> /dev/null; }
 before() {
     case $1 in
@@ -61,7 +62,7 @@ fetch_panics() {        # the reports that $S/before does not list
 reset() {
     step=$(tr -d '\000\r' < $out | sed -n 's/^STEP //p' | tail -1)
     line=$(tr -d '\000\r' < $out | grep . | tail -1 | cut -c1-200)
-    # The report is written while the system starts, perhaps after sshd.
+    # spec: HYPERVISOR.md -- The report is written while the system starts, perhaps after sshd.
     new= n=0
     while [ $n -lt "${METAL_PANIC:-12}" ] && [ -z "$new" ]; do
         at state > $S/now && fetch_panics $S/now
@@ -79,7 +80,7 @@ uncertain() {
 }
 fail() { note FAIL "$1"; exit 1; }
 
-# Follows the rung's output there until it ends, then judges.
+# spec: HYPERVISOR.md -- Follows the rung's output there until it ends, then judges.
 follow() {
     out=$S/$rung.out quiet_since= lost= end=$(($(date +%s) + $(minutes $rung) * 60))
     while :; do

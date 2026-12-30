@@ -1,5 +1,6 @@
 #!/bin/sh
-# usage (on the host; ACCEL is tcg or hvf):
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
+# spec: HYPERVISOR.md -- usage (on the host; ACCEL is tcg or hvf):
 #   tools/alpine.sh push            copy the image set to the dev guest's ~/alpine
 #   tools/alpine.sh up ACCEL        boot it; returns when ssh answers; status 3:
 #                                   refused, something else is running there
@@ -10,14 +11,14 @@
 #   tools/alpine.sh down ACCEL      power it off cleanly
 #   tools/alpine.sh kill ACCEL      stop its QEMU at once
 #   tools/alpine.sh on ACCEL CMD    run a command on the system QEMU runs on
-# tcg runs on this machine, hvf in the hvfdev guest with the real kext. Writes
-# go to a throwaway overlay that lasts until QEMU stops. The guest's sshd is
-# port 2222 on the loopback of the system QEMU runs on; the serial console is
-# in /private/var/tmp/hvf-alpine-run/console there.
-# ALPINE_ARGS adds QEMU arguments. HVF_TARGET: see tools/on.sh.
-# ALPINE_KARGS, if set, even to nothing: boot the image's own kernel directly,
-# with the image's arguments less tsc_early_khz (that is one machine's TSC),
-# plus these; -NAME takes NAME out. The image is not changed.
+#   tcg runs on this machine, hvf in the hvfdev guest with the real kext. Writes
+#   go to a throwaway overlay that lasts until QEMU stops. The guest's sshd is
+#   port 2222 on the loopback of the system QEMU runs on; the serial console is
+#   in /private/var/tmp/hvf-alpine-run/console there.
+#   ALPINE_ARGS adds QEMU arguments. HVF_TARGET: see tools/on.sh.
+#   ALPINE_KARGS, if set, even to nothing: boot the image's own kernel directly,
+#   with the image's arguments less tsc_early_khz (that is one machine's TSC),
+#   plus these; -NAME takes NAME out. The image is not changed.
 set -eu
 cd "$(dirname "$0")/.."
 D=${ALPINE_DIR:-$HOME/vm-scratch/hvf-alpine}
@@ -40,16 +41,16 @@ if [ "$accel" = tcg ]; then
 else
     on() { tools/on.sh "$1" 2>/dev/null; }
     sudo="sudo -n" cpu=host images='$HOME/alpine' qemu='$HOME/qemu' shim='$HOME/hvf/shim'
-    # 10.9's own ssh (6.2p2) offers only keys that a current sshd refuses, so
-    # push also takes this machine's, which needs nothing but 10.9's libraries.
+    # spec: HYPERVISOR.md -- 10.9's own ssh (6.2p2) offers only keys that a current sshd refuses, so
+    #   push also takes this machine's, which needs nothing but 10.9's libraries.
     ssh='$HOME/alpine/ssh'
 fi
 alive="$sudo kill -0 \$(cat $R/pid0 2>/dev/null) 2>/dev/null"      # false when there is no pid0
-# Runs $* in the guest, from the system QEMU runs on. Its stderr comes on stdout.
-# With again=3 a connection that dies within a second is made again, up to
-# three times: of two made at the same moment, QEMU's port forwarding here
-# drops one (measured: 8 of 8 rounds, under tcg and without the kext too). What
-# ssh itself has to say goes to $R/ssh.log, apart from the output.
+# spec: HYPERVISOR.md -- Runs $* in the guest, from the system QEMU runs on. Its stderr comes on stdout.
+#   With again=3 a connection that dies within a second is made again, up to
+#   three times: of two made at the same moment, QEMU's port forwarding here
+#   drops one (measured: 8 of 8 rounds, under tcg and without the kext too). What
+#   ssh itself has to say goes to $R/ssh.log, apart from the output.
 again=0
 guest() {
     on "n=0; while :; do t=\$(date +%s)
@@ -61,7 +62,7 @@ guest() {
         [ \$rc -eq 255 ] && [ \$n -le $again ] && [ \$((\$(date +%s) - t)) -le 1 ] || exit \$rc
         sleep 0.\$((n * 3)); done"
 }
-# Waits for login prompt number $1, then for ssh. Ceilings: 10 and 2 minutes.
+# spec: HYPERVISOR.md -- Waits for login prompt number $1, then for ssh. Ceilings: 10 and 2 minutes.
 await_up() {
     s=$(on "n=0; while [ \$(grep -ac 'login:' $R/console) -lt $1 ]; do
             n=\$((n + 1)); [ \$n -le 600 ] || { echo late; exit; }
@@ -83,7 +84,7 @@ await_up() {
 case $cmd in
 push)       # only what is missing or different there
     ssh=$(command -v ssh)
-    { cat "$D/SHA256SUMS"; (cd "$D" && shasum -a 256 id_ed25519); (cd "${ssh%/*}" && shasum -a 256 ssh); } |
+    { cat "$D/SHA256SUMS"; (cd "$D" && shasum -a 256 id_ed25519) || exit 1; (cd "${ssh%/*}" && shasum -a 256 ssh) || exit 1; } |
         tools/on.sh 'mkdir -p alpine && cat > alpine/SHA256SUMS' 2>/dev/null
     for f in $(on 'cd alpine && shasum -a 256 -c SHA256SUMS 2>/dev/null' | sed -n 's/: FAILED.*//p'); do
         on "rm -f alpine/$f"

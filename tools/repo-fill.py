@@ -1,3 +1,4 @@
+# platform: host-agnostic
 # usage: /usr/bin/python repo-fill.py PORTFILE UPSTREAM   (Python 2, as 10.9 has it)
 # Like www.py, but a file that is not here yet is first fetched from
 # UPSTREAM/PATH and kept. For tests/alpine-install.sh --record.

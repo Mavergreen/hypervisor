@@ -1,7 +1,8 @@
 #!/bin/sh
+# platform: host-agnostic
 # usage: tests/endurance-report-test.sh
-# tests/endurance.sh report on made-up logs: a good run passes, and each
-# planted fault fails exactly its own condition.
+# spec: HYPERVISOR.md -- tests/endurance.sh report on made-up logs: a good run passes, and each
+#   planted fault fails exactly its own condition.
 cd "$(dirname "$0")/.." || exit 1
 W=$(mktemp -d /tmp/endurance-test.XXXXXX); trap 'rm -r "$W"' EXIT
 n=0 bad=0
@@ -18,7 +19,7 @@ good() {        # a four-hour run without a fault, in $W/d
     : > hvf.log
     echo 65000 > wired.before; echo 65100 > wired.after
     for i in 0 1 2 3 4 5; do
-        # guest time, then the dev guest's wall and mach clocks before and after
+        # spec: HYPERVISOR.md -- guest time, then the dev guest's wall and mach clocks before and after
         echo "$((1000 + i * 3600)).5 $((1000 + i * 3600)).1 $((1000 + i * 3600)).3 $((50 + i * 3600)).1 $((50 + i * 3600)).3" > sample-$i.clock
         printf 'kalloc.16 %s\nkalloc.64 100\nvm.pages %s\n' $((500 + i % 2)) $((900 + i % 2)) > sample-$i.zones
         printf 'kern.hvf.entries: %s\nkern.hvf.irqoff_hist: %s 10 1 0\n' $((i * 100000)) $((i * 100000 - 11)) > sample-$i.hvf
@@ -50,7 +51,7 @@ good; for i in 1 2 3 4 5; do sed -i '' 's/\.5 /. /' "$W/d/sample-$i.clock"; done
 good; for i in 1 2 3 4 5; do printf 'kalloc.16 500\nkalloc.64 %s\nvm.pages 900\n' $((100 + i)) > "$W/d/sample-$i.zones"; done; expect "a leaking zone" zones
 good; for i in 1 2 3 4 5; do printf 'kalloc.16 500\nvm.pages %s\n' $((900 + i)) > "$W/d/sample-$i.zones"; done; expect "vm.pages growing" zones
 good; echo 65201 > "$W/d/wired.after"; expect "wired memory left" wired
-# An increase accounted for numerically by page tables still fails.
+# spec: HYPERVISOR.md -- An increase accounted for numerically by page tables still fails.
 echo 'page_tables 4096 4000K 10000K 1000 2500 1000' > "$W/d/before.zprint"
 echo 'page_tables 4096 4804K 10000K 1201 2500 1201' > "$W/d/after.zprint"
 expect "page tables also grew" wired

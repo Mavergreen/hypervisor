@@ -1,8 +1,9 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tools/alpine-kernel.sh ACCEL   (on the host; tcg or hvf)
-# Reads the installed image's own kernel, initramfs and kernel arguments out of
-# it and puts them beside it, for ALPINE_KARGS (tools/alpine.sh). Boots the
-# image to do so; does not change it. tools/alpine-image.sh runs this at its end.
+# spec: HYPERVISOR.md -- Reads the installed image's own kernel, initramfs and kernel arguments out of
+#   it and puts them beside it, for ALPINE_KARGS (tools/alpine.sh). Boots the
+#   image to do so; does not change it. tools/alpine-image.sh runs this at its end.
 set -eu
 cd "$(dirname "$0")/.."
 a=${1:?ACCEL} D=${ALPINE_DIR:-$HOME/vm-scratch/hvf-alpine}
@@ -18,5 +19,5 @@ for f in vmlinuz-virt initramfs-virt; do
 done
 tools/alpine.sh ssh $a "sed -n 's/^ *APPEND //p' /boot/extlinux.conf" < /dev/null > "$D/cmdline"
 grep -q '^root=UUID=' "$D/cmdline"
-(cd "$D" && shasum -a 256 root.qcow2 data.img big.bin vmlinuz-virt initramfs-virt cmdline > SHA256SUMS)
+(cd "$D" && shasum -a 256 root.qcow2 data.img big.bin vmlinuz-virt initramfs-virt cmdline > SHA256SUMS) || exit 1
 cat "$D/SHA256SUMS"

@@ -1,8 +1,9 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/fpu-soak.sh N   (in the dev guest, from the tree's top)
-# Another process's floating-point work must not be disturbed by a vcpu using
-# the same registers. Computes a reference with the kext unloaded, then runs
-# N probe iterations while the same computation repeats beside them.
+# spec: HYPERVISOR.md -- Another process's floating-point work must not be disturbed by a vcpu using
+#   the same registers. Computes a reference with the kext unloaded, then runs
+#   N probe iterations while the same computation repeats beside them.
 work() { awk 'BEGIN { for (i = 1; i < 400000; i++) { s += sin(i) * sqrt(i); t = t * 0.999 + s / i } printf "%.17g %.17g\n", s, t }'; }
 sudo kextunload -b com.schmonz.hvf 2>/dev/null
 ref=$(work)

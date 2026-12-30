@@ -1,3 +1,4 @@
+# platform: host-agnostic
 # usage: /usr/bin/python www.py PORTFILE   (Python 2, as 10.9 has it)
 # Serves the current directory to this machine only, on a free port, whose
 # number goes to PORTFILE. QEMU's user networking shows it to a guest as

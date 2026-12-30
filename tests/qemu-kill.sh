@@ -1,9 +1,10 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/qemu-kill.sh   (on the host)
-# QEMU killed with SIGKILL in the middle of a Linux boot, at three different
-# points of it, wherever those fall on this machine: each time the process
-# must go, the kext must unload and load again, and the next boot must reach
-# its shell.
+# spec: HYPERVISOR.md -- QEMU killed with SIGKILL in the middle of a Linux boot, at three different
+#   points of it, wherever those fall on this machine: each time the process
+#   must go, the kext must unload and load again, and the next boot must reach
+#   its shell.
 set -eu
 cd "$(dirname "$0")/.."
 t=$(tests/qemu-linux.sh 1 | sed -n 's/^PASS: .*matched after \([0-9]*\) s.*/\1/p')

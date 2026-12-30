@@ -1,9 +1,10 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/log-flood.sh   (in the dev guest, from the tree's top; reloads the kext)
-# A client whose entries all fail must not fill the kernel log: at most about
-# one line a second, and at least one, so the failure is still reported.
-# Counted from the kext's own load line: the log is a ring, so a count taken
-# before and after can shrink.
+# spec: HYPERVISOR.md -- A client whose entries all fail must not fill the kernel log: at most about
+#   one line a second, and at least one, so the failure is still reported.
+#   Counted from the kext's own load line: the log is a ring, so a count taken
+#   before and after can shrink.
 make unload load HVF_VMX_IMPL=real >/dev/null 2>&1
 lines() { sudo dmesg | awk '/hvf: loaded/ { n = 0 } /hvf:.*VMLAUNCH failed/ { n++ } END { print n + 0 }'; }
 s=$(date +%s)

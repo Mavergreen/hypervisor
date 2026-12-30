@@ -1,5 +1,6 @@
 #!/bin/sh
-# Test ownership and cleanup in a scratch directory, with no privileges.
+# platform: host-agnostic
+# spec: HYPERVISOR.md -- Test ownership and cleanup in a scratch directory, with no privileges.
 set -eu
 cd "$(dirname "$0")/.."
 D=$(mktemp -d /tmp/hvf-prep.XXXXXX)

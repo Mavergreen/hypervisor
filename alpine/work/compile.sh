@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds Lua the same way every time and hashes the program.
+# platform: host-agnostic
+# spec: HYPERVISOR.md -- Builds Lua the same way every time and hashes the program.
 set -eu
 rm -rf /root/build && mkdir /root/build && cd /root/build
 tar xzf /work/lua.tar.gz

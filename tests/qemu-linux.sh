@@ -1,9 +1,10 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/qemu-linux.sh [N] [ACCEL]   (on the host; default 1 hvf)
-# Boots Linux in QEMU in the dev guest N times, each time to a shell on the
-# serial console that must answer two commands. Stops at the first failure.
-# LIMIT is the time allowed for one boot, in seconds. EXTRA is added to the
-# kernel's command line, QEMUARGS to QEMU's.
+# spec: HYPERVISOR.md -- Boots Linux in QEMU in the dev guest N times, each time to a shell on the
+#   serial console that must answer two commands. Stops at the first failure.
+#   LIMIT is the time allowed for one boot, in seconds. EXTRA is added to the
+#   kernel's command line, QEMUARGS to QEMU's.
 set -eu
 cd "$(dirname "$0")/.."
 n=${1:-1} accel=${2:-hvf}

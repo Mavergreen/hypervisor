@@ -1,7 +1,8 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/qemu-banner.sh [ACCEL]   (on the host; ACCEL is hvf or tcg, default hvf)
-# QEMU in the dev guest must get the firmware to print its banner. SeaBIOS
-# writes its messages to the debug port 0x402, not to the serial port.
+# spec: HYPERVISOR.md -- QEMU in the dev guest must get the firmware to print its banner. SeaBIOS
+#   writes its messages to the debug port 0x402, not to the serial port.
 set -eu
 cd "$(dirname "$0")/.."
 accel=${1:-hvf}

@@ -1,7 +1,8 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/alpine-kargs.sh   (where tests/alpine-work.sh runs)
-# ALPINE_KARGS must reach the kernel, and stay across a reboot, and the image
-# must otherwise boot as it does by itself.
+# spec: HYPERVISOR.md -- ALPINE_KARGS must reach the kernel, and stay across a reboot, and the image
+#   must otherwise boot as it does by itself.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 bad=0 n=0

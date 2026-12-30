@@ -1,8 +1,9 @@
 #!/bin/sh
+# platform: host-agnostic
 # usage: tests/metal-test.sh   (anywhere; needs git, touches no other machine)
-# tools/metal.sh against a made-up target: does it refuse, judge and record
-# as it should? Runs in a scratch repository whose tools/on.sh is a stand-in
-# that answers from files in $T.
+# spec: HYPERVISOR.md -- tools/metal.sh against a made-up target: does it refuse, judge and record
+#   as it should? Runs in a scratch repository whose tools/on.sh is a stand-in
+#   that answers from files in $T.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 D=$(mktemp -d /tmp/hvf-metal-test.XXXXXX) || exit 1
@@ -50,16 +51,16 @@ reset_target() {
 fresh() { reset_target; rm -rf $G/build; }
 set_state() { sed "s|^$1=.*|$1=$2|" $T/state > $T/s; mv $T/s $T/state; }
 m() { (cd $G && sh tools/metal.sh box "$@") > $D/say 2>&1; rc=$?; }
-# passed RUNG...: a log in which these passed with the source as it is
+# spec: HYPERVISOR.md -- passed RUNG...: a log in which these passed with the source as it is
 passed() { for r in "$@"; do reset_target; m climb $r; [ $rc -eq 0 ] || { echo "setup: rung $r: $(cat $D/say)"; bad=$((bad + 1)); }; done; reset_target; }
-# want NAME STATUS TEXT EVENT: exit status, a line of what it says, the log's last event
+# spec: HYPERVISOR.md -- want NAME STATUS TEXT EVENT: exit status, a line of what it says, the log's last event
 want() {
     n=$((n + 1)); e=$(awk 'END { print $5 }' $L 2>/dev/null)
     if [ $rc -ne $2 ] || ! grep -qF -- "$3" $D/say || [ "$e" != "$4" ]; then
         bad=$((bad + 1)); echo "$1: wanted status $2, \"$3\", log $4; got $rc, log ${e:-nothing}:"; sed 's/^/    /' $D/say
     fi
 }
-# idle NAME: nothing was started there
+# spec: HYPERVISOR.md -- idle NAME: nothing was started there
 idle() { n=$((n + 1)); ! grep -q start $T/did 2>/dev/null || { bad=$((bad + 1)); echo "$1: a rung was started on the target"; }; }
 
 fresh; m climb 1;                                       want "pass" 0 "rung 1: PASS" PASS
@@ -131,7 +132,7 @@ fresh; passed 1 2 3a 3b 4 5 6a 6b; set_state fusion yes; m climb 7a
 reset_target; m climb 7a;                               want "7a without them" 2 "Fusion's kexts are not loaded" PASS
 m climb 6c;                                             want "6c after 7a" 0 "rung 6c: PASS" PASS
 set_state fusion yes; m climb 7b;                       want "7b without a VM" 2 "no virtual machine is running" PASS
-# Exercise the laptop-side log filter and launch check without a real kext.
+# spec: HYPERVISOR.md -- Exercise the laptop-side log filter and launch check without a real kext.
 mkdir -p "$T/metal/live.noindex" "$T/bin"
 cat > "$T/bin/sudo" <<'F'
 #!/bin/sh

@@ -1,11 +1,12 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tools/suite.sh   (on the host, or on the machine under test with HVF_TARGET=local)
-# "Run the suite": real-kext probe in the dev guest, the unload test, and a
-# check that the kext logged nothing but its load and unload lines.
+# spec: HYPERVISOR.md -- "Run the suite": real-kext probe in the dev guest, the unload test, and a
+#   check that the kext logged nothing but its load and unload lines.
 set -eu
 cd "$(dirname "$0")/.."
 . tools/wired.sh
-# The kernel log outlives a run, so only lines since the last load count.
+# spec: HYPERVISOR.md -- The kernel log outlives a run, so only lines since the last load count.
 no_warnings() {
     warn=$(tools/on.sh "sudo dmesg | awk '/hvf: loaded/ { s = \"\"; next } /hvf:/ && !/loaded/ { s = s \$0 \"\\n\" } END { printf \"%s\", s }'" 2>/dev/null)
     [ -z "$warn" ] || { echo "suite: kext warnings:"; echo "$warn"; exit 1; }
@@ -16,7 +17,7 @@ echo "$out" | tail -1 | grep -q '^ALL PASS' || { echo "suite: probe failed"; exi
 no_warnings
 tools/on.sh 'cd ~/hvf && sh tests/unload-busy.sh' 2>/dev/null | grep -q '^PASS' || { echo "suite: unload-busy failed"; exit 1; }
 no_warnings
-# Guest memory must be unwired when a VM goes away.
+# spec: HYPERVISOR.md -- Guest memory must be unwired when a VM goes away.
 wired_settle 2>/dev/null || exit 1
 wired="vm_stat | awk '/Pages wired down/ { sub(/\\./, \"\", \$4); print \$4 }'"
 for try in 1 2 3; do
@@ -28,7 +29,7 @@ done
 only=$(tools/on.sh 'cd ~/hvf && sh tests/probe-only.sh' 2>/dev/null) || { echo "$only"; echo "suite: probe-only failed"; exit 1; }
 no_warnings
 tools/on.sh 'cd ~/hvf && sh tests/count-unload.sh' 2>/dev/null | grep -q '^PASS' || { echo "suite: count-unload failed"; exit 1; }
-# Last, because it puts lines in the kernel log on purpose.
+# spec: HYPERVISOR.md -- Last, because it puts lines in the kernel log on purpose.
 began=$(date +%s)
 flood=$(tools/on.sh 'cd ~/hvf && sh tests/log-flood.sh' 2>/dev/null | tail -1)
 if [ -n "${HVF_FLOOD_WINDOW:-}" ]; then

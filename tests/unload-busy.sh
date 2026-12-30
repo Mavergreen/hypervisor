@@ -1,7 +1,8 @@
 #!/bin/sh
-# The kext must refuse to unload while /dev/hvf is open: unloading frees the
-# lock and the code an ioctl in progress is using. Run in the guest, as a user
-# with passwordless sudo, with the kext loaded.
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
+# spec: HYPERVISOR.md -- The kext must refuse to unload while /dev/hvf is open: unloading frees the
+#   lock and the code an ioctl in progress is using. Run in the guest, as a user
+#   with passwordless sudo, with the kext loaded.
 sudo sh -c 'exec 3<>/dev/hvf; sleep 4' &
 sleep 1
 if sudo kextunload -b com.schmonz.hvf 2>/dev/null; then

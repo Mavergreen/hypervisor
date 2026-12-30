@@ -1,6 +1,7 @@
 #!/bin/sh
-# Writes 128 MiB of known content and reads it back from the disk, not from
-# memory. Leaves the file for disk-reread, after a reboot.
+# platform: host-agnostic
+# spec: HYPERVISOR.md -- Writes 128 MiB of known content and reads it back from the disk, not from
+#   memory. Leaves the file for disk-reread, after a reboot.
 set -eu
 rm -f /root/w
 head -c 134217728 /dev/zero |

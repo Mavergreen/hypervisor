@@ -1,8 +1,9 @@
 #!/bin/sh
-# A client killed while its vcpu is in the guest must die promptly, give its
-# guest memory back, and leave a kext that unloads. Run in the guest, from the
-# tree's top, as a user with passwordless sudo, with the real kext loaded.
-# Leaves the kext unloaded.
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
+# spec: HYPERVISOR.md -- A client killed while its vcpu is in the guest must die promptly, give its
+#   guest memory back, and leave a kext that unloads. Run in the guest, from the
+#   tree's top, as a user with passwordless sudo, with the real kext loaded.
+#   Leaves the kext unloaded.
 wired() { vm_stat | awk '/Pages wired down/ { sub(/\./, "", $4); print $4 }'; }
 before=$(wired)
 sudo sh -c 'echo $$ > /tmp/hvf-spin.pid; exec ./probe/hvf_probe --spin' > /tmp/hvf-spin.out &

@@ -1,16 +1,17 @@
 #!/bin/sh
-# usage (on the host):
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
+# spec: HYPERVISOR.md -- usage (on the host):
 #   tests/endurance.sh start MINUTES   run the load in the dev guest, detached
 #                                      (BASELINE=N: idle minutes first, 10)
 #   tests/endurance.sh status          how far it is
 #   tests/endurance.sh report [DIR]    judge it: a line for each condition, then
 #                                      ENDURANCE PASS or ENDURANCE FAIL
-# The load is tests/endurance-run.sh; its logs are in the dev guest's
-# ~/endurance.noindex, which report copies to build/endurance first unless given DIR.
+#   The load is tests/endurance-run.sh; its logs are in the dev guest's
+#   ~/endurance.noindex, which report copies to build/endurance first unless given DIR.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 on() { tools/on.sh "$1" 2>/dev/null; }
-# The dev guest's clock less this machine's, in seconds, and half the round trip.
+# spec: HYPERVISOR.md -- The dev guest's clock less this machine's, in seconds, and half the round trip.
 host_clock() {
     /usr/bin/python -c '
 import subprocess, time
@@ -47,7 +48,7 @@ if [ $# -gt 1 ]; then d=$2; else
 fi
 cd "$d" || exit 1
 bad=0
-# check NAME OK TEXT: OK is 0 for a pass
+# spec: HYPERVISOR.md -- check NAME OK TEXT: OK is 0 for a pass
 check() { if [ "$2" -eq 0 ]; then echo "PASS: $1: $3"; else echo "FAIL: $1: $3"; bad=1; fi; }
 have() { for f in "$@"; do [ -s "$f" ] || return 1; done; }
 samples=$(ls sample-*.clock 2>/dev/null | sed 's/[^0-9]//g' | sort -n)
@@ -66,8 +67,8 @@ w='soft lockup|rcu.*stall|Marking clocksource .* unstable|Marking TSC unstable|h
 have alpine.log console && ! grep -aEq "$w" alpine.log console
 check guest-log $? "$(if have alpine.log console; then echo "$(cat alpine.log console | grep -aEc "$w") bad lines $(cat alpine.log console | grep -aEm1 "$w")"; else echo "no log"; fi)"
 
-# Sample 0 is the idle baseline and has no Alpine clock ("-"). A sample that
-# failed, or samples that stop early, would judge less than the whole run.
+# spec: HYPERVISOR.md -- Sample 0 is the idle baseline and has no Alpine clock ("-"). A sample that
+#   failed, or samples that stop early, would judge less than the whole run.
 t=$(for i in $samples; do [ "$i" = 0 ] || tail -1 sample-$i.clock | grep . || echo lost; done | awk -v m="$(cat minutes 2>/dev/null)" '
     NF != 5 { lost++; next }
     { mid = ($2 + $3) / 2; d = $1 - mid; e = ($3 - $2) / 2; s = mid - ($4 + $5) / 2
@@ -92,7 +93,7 @@ check zones "${t%% *}" "${t#* }"
 
 a=$(cat wired.before 2>/dev/null) b=$(cat wired.after 2>/dev/null)
 [ -n "$a" ] && [ -n "$b" ] && [ $((b - a)) -le 200 ]; check wired $? "${a:-no} pages before, ${b:-none} after"
-# Diagnostic only. vm_stat and zprint are separate, host-wide snapshots.
+# spec: HYPERVISOR.md -- Diagnostic only. vm_stat and zprint are separate, host-wide snapshots.
 if have before.zprint after.zprint; then
     awk '$1 == "page_tables" && $2 == 4096 && $7 ~ /^[0-9]+$/ {
         pages[FILENAME] = $7; seen[FILENAME]++
@@ -103,7 +104,7 @@ if have before.zprint after.zprint; then
         }
     }' before.zprint after.zprint
 fi
-# A probe is due every 60 s. Longer without one could hide a second failure.
+# spec: HYPERVISOR.md -- A probe is due every 60 s. Longer without one could hide a second failure.
 t=$(awk -v m="$(cat minutes 2>/dev/null)" '
     { if (!n++) first = $1; else if ($1 - last > gap) gap = $1 - last; last = $1
         if ($2 == "ok") run = 0; else { f++; if (++run > most) most = run } }

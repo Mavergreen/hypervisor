@@ -1,8 +1,9 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tools/watch.sh TARGET   (in any terminal; stop it with control-C)
-# Shows a rung of tools/metal.sh as it happens: its steps, the workloads as
-# they start and end, the guests' serial consoles from the firmware to the
-# login prompt, and every 5 s the kext's counters. Only reads.
+# spec: HYPERVISOR.md -- Shows a rung of tools/metal.sh as it happens: its steps, the workloads as
+#   they start and end, the guests' serial consoles from the firmware to the
+#   login prompt, and every 5 s the kext's counters. Only reads.
 if [ "${1:-}" != there ]; then
     [ -n "${1:-}" ] || { sed -n 2,5p "$0" >&2; exit 2; }
     cd "$(dirname "$0")/.." || exit 1

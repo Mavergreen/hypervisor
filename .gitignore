@@ -3,7 +3,8 @@
 *.kext
 *.framework
 probe/hvf_probe
-build/
+build/*
+!build/*.sh
 .superpowers/
 .idea/
 probe/hvf_probe.dSYM/

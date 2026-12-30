@@ -1,6 +1,7 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/wired-test.sh
-# The rule in tools/wired.sh, on made-up page counts.
+# spec: HYPERVISOR.md -- The rule in tools/wired.sh, on made-up page counts.
 cd "$(dirname "$0")/.." || exit 1
 . tools/wired.sh
 n=0 bad=0

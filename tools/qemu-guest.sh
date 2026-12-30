@@ -1,10 +1,10 @@
 #!/bin/sh
-# usage: tools/qemu-guest.sh pack | push | run TIMEOUT ARGS...   (on the host)
-#
-# pack  collects the QEMU built in Phase 0, the libraries it needs and the
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
+# spec: HYPERVISOR.md -- usage: tools/qemu-guest.sh pack | push | run TIMEOUT ARGS...   (on the host)
+#   pack  collects the QEMU built in Phase 0, the libraries it needs and the
 #       firmware files into build/qemu-pack/, relinked to run from any directory.
-# push  copies that to ~/qemu in the hvfdev guest.
-# run   runs it there as root against this tree's Hypervisor.framework (the
+#   push  copies that to ~/qemu in the hvfdev guest.
+#   run   runs it there as root against this tree's Hypervisor.framework (the
 #       guest's ~/hvf/shim; tools/guesttest.sh puts it there), with the real
 #       kext loaded. Prints QEMU's stdout, then its stderr on stderr. Stops
 #       QEMU after TIMEOUT seconds, or as soon as its output matches the
@@ -18,7 +18,7 @@ BIN=$SRC/build/qemu-system-x86_64
 PACK=build/qemu-pack
 FIRMWARE="bios-256k.bin kvmvapic.bin linuxboot_dma.bin vgabios-stdvga.bin efi-e1000.rom"
 
-# Libraries outside the system that a Mach-O file links, one per line.
+# spec: HYPERVISOR.md -- Libraries outside the system that a Mach-O file links, one per line.
 deps() { otool -L "$1" | awk 'NR > 1 { print $1 }' | grep -v -e '^/usr/lib/' -e '^/System/' -e 'Hypervisor.framework' -e '^@' || true; }
 
 case ${1:-} in

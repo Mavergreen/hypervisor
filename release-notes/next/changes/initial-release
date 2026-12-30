@@ -1,0 +1,1 @@
+First release: dev.mavergreen.hypervisor.kext and Hypervisor.framework shim for Mac OS X 10.9.5 (one VM, one vCPU, auto-loads on first use).

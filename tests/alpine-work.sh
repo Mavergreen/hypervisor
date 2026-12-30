@@ -1,9 +1,10 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/alpine-work.sh ACCEL [--record] [NAME...]   (on the host)
 #        tests/alpine-work.sh --self-test
-# Boots the test image under ACCEL (tcg or hvf), runs the workloads and
-# compares each result with alpine/reference. --record (tcg only) writes the
-# reference instead. Ends with WORK PASS, or WORK FAIL and exit status 1.
+# spec: HYPERVISOR.md -- Boots the test image under ACCEL (tcg or hvf), runs the workloads and
+#   compares each result with alpine/reference. --record (tcg only) writes the
+#   reference instead. Ends with WORK PASS, or WORK FAIL and exit status 1.
 set -eu
 cd "$(dirname "$0")/.."
 NAMES="boot disk-read disk-write disk-reread net-in net-out net-real compile"
@@ -13,7 +14,7 @@ R=/private/var/tmp/hvf-alpine-run
 bad=0 skipped=
 fail() { echo "FAIL $1: $2"; bad=$((bad + 1)); }
 pinned() { awk -v n="$1" '$2 == n { print $1 }' alpine/pins; }
-# judge NAME STATUS OUTPUT SECONDS: does the output hold exactly the one right line?
+# spec: HYPERVISOR.md -- judge NAME STATUS OUTPUT SECONDS: does the output hold exactly the one right line?
 judge() {
     b=$bad; judge_it "$@"
     if [ $b -eq $bad ]; then activity end $1 $4 ok; else activity end $1 $4 FAIL; fi
@@ -35,9 +36,9 @@ judge_it() {
     else echo "ok $1 ($4 s)"; fi
 }
 timed() { perl tools/timed.pl "$@"; }
-# For tools/watch.sh, where there is a ~/metal/live.noindex: what is going on now.
+# spec: HYPERVISOR.md -- For tools/watch.sh, where there is a ~/metal/live.noindex: what is going on now.
 activity() { tools/alpine.sh on $accel "[ ! -d \$HOME/metal/live.noindex ] || echo \"\$(date +%T) $*\" >> \$HOME/metal/live.noindex/activity" || true; }
-# work NAME LIMIT [ARGS]: run /work/NAME in the guest and judge it.
+# spec: HYPERVISOR.md -- work NAME LIMIT [ARGS]: run /work/NAME in the guest and judge it.
 work() {
     n=$1 l=${LIMIT:-$2}; shift 2
     activity start $n
@@ -61,13 +62,13 @@ if [ "${1:-}" = --self-test ]; then
     expect() { if echo "$2" | grep -q "$1"; then ok=$((ok + 1)); else echo "self-test: wanted '$1', got: $2"; fi; }
     nc -l 127.0.0.1 2222 > /dev/null & nc=$!
     sleep 1
-    # Look without connecting: nc -l serves one connection, then ends.
+    # spec: HYPERVISOR.md -- Look without connecting: nc -l serves one connection, then ends.
     expect 'port 2222 is taken' "$(tools/alpine.sh up tcg 2>&1)"
     kill $nc 2>/dev/null || true; nc=
     rc=0; tools/alpine.sh up tcg || rc=$?
     [ $rc -eq 3 ] || mine=1; [ $rc -eq 0 ] || exit 1
     expect 'QEMU from an earlier up is running' "$(tools/alpine.sh up tcg 2>&1)"
-    # A run that is refused must leave the guest it found alone.
+    # spec: HYPERVISOR.md -- A run that is refused must leave the guest it found alone.
     expect '^FAIL boot' "$(REF=alpine/reference sh tests/alpine-work.sh tcg disk-read 2>&1)"
     expect alive "$(tools/alpine.sh ssh tcg echo alive 2>&1)"
     sed 's/^[0-9a-f]\{8\}/00000000/' alpine/image > "$REF.image"
@@ -104,8 +105,8 @@ for n in $asked; do
 done
 want() { case $asked in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
-# The image is the pinned artifact: a rebuilt one may hold other packages,
-# and then alpine/reference says nothing about it.
+# spec: HYPERVISOR.md -- The image is the pinned artifact: a rebuilt one may hold other packages,
+#   and then alpine/reference says nothing about it.
 if [ $accel = tcg ]; then dir=$D; else dir='$HOME/alpine'; fi
 if [ -n "$record" ]; then cp "$D/SHA256SUMS" "$IMAGE"; cp "$D/packages" alpine/packages; fi
 tools/alpine.sh on $accel "cd $dir && echo '$(cat "$IMAGE")' | shasum -s -a 256 -c -" ||

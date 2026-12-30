@@ -1,7 +1,8 @@
 #!/bin/sh
+# platform: host-agnostic
 # usage: live.sh URL   Runs in the live system booted from the ISO: installs
-# to /dev/vda, then adds what the tests need. tools/alpine-image.sh drives it
-# and waits for IMAGE-READY.
+# spec: HYPERVISOR.md -- to /dev/vda, then adds what the tests need. tools/alpine-image.sh drives it
+#   and waits for IMAGE-READY.
 url=$1
 cd /tmp
 fail() { echo "IMAGE-FAILED $1"; tail -20 /tmp/log; poweroff; exit 1; }

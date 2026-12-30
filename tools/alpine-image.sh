@@ -1,12 +1,13 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tools/alpine-image.sh [--force]   (on the host; build with big-job --cpus 1)
-# Builds the test system, an installed Alpine Linux, under QEMU's software
-# emulation in $ALPINE_DIR (default ~/vm-scratch/hvf-alpine):
+# spec: HYPERVISOR.md -- Builds the test system, an installed Alpine Linux, under QEMU's software
+#   emulation in $ALPINE_DIR (default ~/vm-scratch/hvf-alpine):
 #   root.qcow2 data.img big.bin   the disks and the file to fetch
 #   vmlinuz-virt initramfs-virt cmdline   the root disk's own, for ALPINE_KARGS
 #   SHA256SUMS packages           their hashes; the exact packages installed
 #   id_ed25519                    logs in as root
-# Does nothing if they are there, intact and made from these same inputs.
+#   Does nothing if they are there, intact and made from these same inputs.
 set -eu
 cd "$(dirname "$0")/.."
 top=$PWD
@@ -54,7 +55,7 @@ DYLD_FRAMEWORK_PATH=$top/shim build/qemu-pack/qemu-system-x86_64 -L build/qemu-p
     -drive file="$W/root.qcow2",if=virtio,format=qcow2 \
     -drive file="$D/alpine-virt-3.25.1-x86_64.iso",media=cdrom,readonly=on -boot d \
     -netdev user,id=n -device virtio-net-pci,netdev=n,romfile= < "$W/in" > "$W/out" 2> "$W/err" & qemu=$!
-# waits up to $1 seconds for $2 in the output
+# spec: HYPERVISOR.md -- waits up to $1 seconds for $2 in the output
 await() {
     n=0
     until grep -aEq "$2" "$W/out"; do

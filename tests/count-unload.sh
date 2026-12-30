@@ -1,7 +1,8 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/count-unload.sh [N]   (in the dev guest, from the tree's top, kext built)
-# Reading the counters while the kext comes and goes N times (default 50) must
-# not crash the machine or keep the kext from unloading. Leaves it loaded.
+# spec: HYPERVISOR.md -- Reading the counters while the kext comes and goes N times (default 50) must
+#   not crash the machine or keep the kext from unloading. Leaves it loaded.
 n=${1:-50}
 make load HVF_VMX_IMPL=real >/dev/null 2>&1     # sets up /tmp/hvf-load; harmless if loaded
 ( while :; do sysctl kern.hvf; done ) > /tmp/count-reads 2>/dev/null & r1=$!

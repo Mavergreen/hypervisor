@@ -1,7 +1,8 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/probe-only.sh   (on the machine under test, real kext loaded)
-# hvf_probe can run one test at a time, so that a first run on new hardware
-# takes one small step after another.
+# spec: HYPERVISOR.md -- hvf_probe can run one test at a time, so that a first run on new hardware
+#   takes one small step after another.
 bad=0 n=0
 ok() { n=$((n + 1)); [ "$2" = "$3" ] || { bad=$((bad + 1)); echo "$1: wanted $2, got $3"; }; }
 P=./probe/hvf_probe O=/tmp/probe-only.out

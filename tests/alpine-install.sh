@@ -1,11 +1,12 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/alpine-install.sh ACCEL [--record]   (on the host)
-# Installs Alpine from its ISO, unattended, onto an empty disk, boots the
-# result and compares its packages, by name and version, with
-# alpine/reference-install. The ISO has no kernel or boot loader, so packages
-# come from a copy of the needed part of Alpine's repository, served from the
-# system QEMU runs on. --record (tcg only) fills that copy from Alpine's
-# mirror and writes the reference and alpine/pins-install.
+# spec: HYPERVISOR.md -- Installs Alpine from its ISO, unattended, onto an empty disk, boots the
+#   result and compares its packages, by name and version, with
+#   alpine/reference-install. The ISO has no kernel or boot loader, so packages
+#   come from a copy of the needed part of Alpine's repository, served from the
+#   system QEMU runs on. --record (tcg only) fills that copy from Alpine's
+#   mirror and writes the reference and alpine/pins-install.
 set -eu
 cd "$(dirname "$0")/.."
 D=${ALPINE_DIR:-$HOME/vm-scratch/hvf-alpine}
@@ -42,7 +43,7 @@ on "$sudo rm -rf $R; mkdir $R; cd $images/repo && { nohup /usr/bin/python $www $
     mkfifo $R/in; [ -s $R/port ]" || fail "the web server did not start"
 port=$(on "cat $R/port")
 
-# boot NAME ARGS...: starts QEMU with its serial console in $R/NAME.
+# spec: HYPERVISOR.md -- boot NAME ARGS...: starts QEMU with its serial console in $R/NAME.
 boot() {
     name=$1; shift
     on "cd $R; exec 3<>in
@@ -54,7 +55,7 @@ boot() {
         until [ -s pid.new ]; do sleep 1; done; mv -f pid.new pid
         nohup sh -c 'while $alive; do sleep 1; done' <&3 > /dev/null 2>&1 &"
 }
-# say NAME SECONDS PATTERN [TEXT]: waits for PATTERN on that console, then types TEXT.
+# spec: HYPERVISOR.md -- say NAME SECONDS PATTERN [TEXT]: waits for PATTERN on that console, then types TEXT.
 say() {
     s=$(on "n=0; until LC_ALL=C grep -aEq '$3' $R/$1; do n=\$((n + 1))
         [ \$n -le $2 ] || { echo late; exit; }; $alive || { echo gone; exit; }; sleep 1; done; echo \$n")
@@ -67,13 +68,13 @@ END
 }
 off() { on "n=0; while $alive; do n=\$((n + 1)); [ \$n -le 120 ] || exit 1; sleep 1; done" || fail "it did not power off [$accel]"; }
 
-# Not every machine under test has qemu-img; there, this comes with the set.
+# spec: HYPERVISOR.md -- Not every machine under test has qemu-img; there, this comes with the set.
 [ -s "$D/empty.qcow2" ] || /opt/pkg/bin/qemu-img create -q -f qcow2 "$D/empty.qcow2" 4G
 on "cat > $R/disk.qcow2" < "$D/empty.qcow2"
 t=$(date +%s)
 boot live "-drive file=$images/$ISO,media=cdrom,readonly=on -boot d"
 say live 600 'login:' root
-# The answers go in line by line, so nothing has to be fetched for them.
+# spec: HYPERVISOR.md -- The answers go in line by line, so nothing has to be fetched for them.
 sed "s|^APKREPOSOPTS=.*|APKREPOSOPTS=http://10.0.2.2:$port/v3.25/main|" alpine/answers > "$D/answers.tmp"
 say live 120 '~#' "cat > /tmp/a <<'EOA'
 $(cat "$D/answers.tmp")
@@ -94,7 +95,7 @@ n=$(echo "$got" | grep -c . || true)
 [ "$n" -gt 0 ] || fail "no packages listed [$accel]"
 if [ -n "$record" ]; then
     echo "$got" > alpine/reference-install
-    (cd "$D/repo" && find v3.25 -type f | sort | xargs shasum -a 256) > alpine/pins-install
+    (cd "$D/repo" && find v3.25 -type f | sort | xargs shasum -a 256) > alpine/pins-install || exit 1
     echo "recorded $n packages and $(wc -l < alpine/pins-install | tr -d ' ') files"
 elif [ "$got" = "$(cat alpine/reference-install)" ]; then
     echo "PASS: same $n packages [$accel]"

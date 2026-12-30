@@ -1,8 +1,9 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tests/alpine-kill.sh   (on the host)
-# QEMU killed with SIGKILL while the test image is writing to its disk: the
-# process must go, its wired pages must return, and the kext must unload and
-# load again. Then a full workload pass must match the reference.
+# spec: HYPERVISOR.md -- QEMU killed with SIGKILL while the test image is writing to its disk: the
+#   process must go, its wired pages must return, and the kext must unload and
+#   load again. Then a full workload pass must match the reference.
 set -eu
 cd "$(dirname "$0")/.."
 . tools/wired.sh
@@ -19,14 +20,14 @@ for try in 1 2 3; do
     rc=0; tools/alpine.sh up hvf || rc=$?
     [ $rc -eq 3 ] || mine=1     # a guest that was there before is not ours to stop
     [ $rc -eq 0 ] || fail "it did not come up"
-    # Again and again: on a fast machine one is over before anyone looks.
+    # spec: HYPERVISOR.md -- Again and again: on a fast machine one is over before anyone looks.
     tools/alpine.sh ssh hvf 'while /work/disk-write; do :; done' > /dev/null 2>&1 < /dev/null & job=$!
     n=0
     until size=$(tools/alpine.sh ssh hvf 'pgrep -f /work/disk-write > /dev/null && [ -s /root/w ] && wc -c < /root/w' < /dev/null); do
         n=$((n + 1)); [ $n -le 20 ] || fail "disk-write never started writing"
     done
     during=$(wired)
-    # The guest may finish between the look and the kill, so the kill looks too.
+    # spec: HYPERVISOR.md -- The guest may finish between the look and the kill, so the kill looks too.
     on "p=\$(cat $R/pid0); ps -o command= -p \$p | grep -q qemu-system || exit 1
         sudo -n kill -9 \$p; n=0
         while sudo -n kill -0 \$p 2>/dev/null; do

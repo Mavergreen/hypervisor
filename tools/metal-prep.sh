@@ -1,13 +1,14 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tools/metal-prep.sh TARGET check|on|off
-# The state a machine must be in for tools/metal.sh. check changes nothing.
-# on makes these changes, and off undoes them, each only if on made it:
+# spec: HYPERVISOR.md -- The state a machine must be in for tools/metal.sh. check changes nothing.
+#   on makes these changes, and off undoes them, each only if on made it:
 #   /etc/fstab   NFS lines commented out (original in /etc/fstab.hvf-metal),
 #                and those volumes unmounted
 #   Fusion       its services stopped, so that its kexts unload
 #   /etc/hvf-metal-ok   written: the real kext may be loaded here
 #   ~/metal/canary      2 GB to be compared after every rung
-# off leaves ~/hvf, ~/qemu, ~/alpine and the logs in ~/metal. Both may be repeated.
+#   off leaves ~/hvf, ~/qemu, ~/alpine and the logs in ~/metal. Both may be repeated.
 F=/etc/fstab B=/etc/fstab.hvf-metal OK=/etc/hvf-metal-ok M=${HOME:?}/metal
 SERVICES="/Applications/VMware Fusion.app/Contents/Library/services/services.sh"
 if [ "${1:-}" != there ]; then
@@ -17,19 +18,19 @@ if [ "${1:-}" != there ]; then
 fi
 nfs() { mount | awk '/\(nfs/ { print $3 }'; }
 fusion() { kextstat | grep -q com.vmware.kext; }
-# line GOOD NAME TEXT
+# spec: HYPERVISOR.md -- line GOOD NAME TEXT
 line() { if [ "$1" -eq 0 ]; then echo "ok    $2: $3"; else echo "NOT   $2: $3"; bad=1; fi; }
 bad=0
 check() {
     v=$(nfs | tr '\n' ' ');  [ -z "$v" ]; line $? nfs "${v:-none mounted}"
     v=$(grep -v '^#' $F 2> /dev/null | grep -c '[[:space:]]nfs[[:space:]]'); [ "${v:-0}" -eq 0 ]; line $? fstab "${v:-0} NFS lines"
     ! mount | grep -q '^/dev/disk0s4 '; line $? disk0s4 "$(mount | grep '^/dev/disk0s4 ' || echo 'not mounted')"
-    ! fusion; line $? Fusion "$(kextstat | grep -c com.vmware.kext) kexts loaded"
+    ! fusion || false; line $? Fusion "$(kextstat | grep -c com.vmware.kext) kexts loaded"
     v=$(ps -axo comm | grep -E 'vmware-vmx|VBoxHeadless|VirtualBoxVM|qemu-system' | grep -v grep); [ -z "$v" ]; line $? machines "${v:-none running}"
     pmset -g ps | grep -q 'AC Power'; line $? power "$(pmset -g ps | head -1)"
     [ "$(cat $OK 2> /dev/null)" = "$(sysctl -n hw.model)" ]; line $? lock "$OK $(cat $OK 2> /dev/null || echo missing)"
     [ -s $M/canary ] && [ -s $M/canary.sum ]; line $? canary "$(ls -l $M/canary 2> /dev/null | awk '{ print $5 }') bytes"
-    ! kextstat | grep -q com.schmonz.hvf; line $? hvf "$(kextstat | grep -c com.schmonz.hvf) kexts of ours loaded"
+    ! kextstat | grep -q com.schmonz.hvf || false; line $? hvf "$(kextstat | grep -c com.schmonz.hvf) kexts of ours loaded"
     v=$(df -g / | awk 'NR == 2 { print $4 }'); [ "$v" -ge 10 ]; line $? space "$v GB free"
     v=$(who | grep console); [ -z "$v" ] || echo "note  someone is logged in at the console: $v"
 }
@@ -65,7 +66,7 @@ on)
     fi
     if [ ! -s $M/canary.sum ]; then
         touch "$M/canary.created" || exit 1
-        # The sum is of what was written, not of what the disk gives back.
+        # spec: HYPERVISOR.md -- The sum is of what was written, not of what the disk gives back.
         head -c 2147483648 /dev/zero | openssl enc -aes-128-ofb -K 00000000000000000000000000000003 \
             -iv 00000000000000000000000000000000 | tee $M/canary | shasum -a 256 > $M/canary.new
         [ "$(ls -l $M/canary | awk '{ print $5 }')" = 2147483648 ] || { echo "the canary was not written"; exit 1; }

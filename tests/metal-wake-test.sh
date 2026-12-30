@@ -1,5 +1,6 @@
 #!/bin/sh
-# Run just the wake path against fake hardware. Never call a real power or kext tool.
+# platform: host-agnostic
+# spec: HYPERVISOR.md -- Run just the wake path against fake hardware. Never call a real power or kext tool.
 set -eu
 cd "$(dirname "$0")/.."
 D=$(mktemp -d /tmp/hvf-wake.XXXXXX)

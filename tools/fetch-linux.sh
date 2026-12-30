@@ -1,10 +1,11 @@
 #!/bin/sh
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
 # usage: tools/fetch-linux.sh   (on the host)
-# Fetches the Linux kernel and initramfs that tests/qemu-linux.sh boots, from
-# one Alpine release, checks them against the hashes below, and copies them to
-# ~/qemu in the dev guest. The hashes were taken from these files after
-# alpine-netboot-3.25.1-x86_64.tar.gz, which holds the same two files, matched
-# Alpine's published SHA-256 (d5bb8a55...ecf0316221), 2026-12-26.
+# spec: HYPERVISOR.md -- Fetches the Linux kernel and initramfs that tests/qemu-linux.sh boots, from
+#   one Alpine release, checks them against the hashes below, and copies them to
+#   ~/qemu in the dev guest. The hashes were taken from these files after
+#   alpine-netboot-3.25.1-x86_64.tar.gz, which holds the same two files, matched
+#   Alpine's published SHA-256 (d5bb8a55...ecf0316221), 2026-12-26.
 set -eu
 cd "$(dirname "$0")/.."
 DIR=${DIR:-$HOME/vm-scratch/hvf-linux}

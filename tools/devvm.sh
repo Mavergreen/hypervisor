@@ -1,14 +1,13 @@
 #!/bin/sh
-# devvm.sh image | up | ip | ssh [CMD...] | snap NAME | revert NAME | down | destroy
-#
-# The Mavericks guest that the HVF kext is developed in: VMware Fusion on a 10.9 host, nested VT-x on
-# (vhv.enable), 2 vCPUs, gdb stub and a serial log. No GUI install: `image` runs Apple's installer from
-# InstallESD.dmg onto a disk image on the host (needs sudo), adds a first-boot script that makes the
-# vagrant user and turns on sshd, and converts the result to a VMDK.
-#
-# MEDIA  InstallESD.dmg, e.g. from: longboat media fetch 10.9 --into DIR
-# VMDIR  where the VM lives (local disk; about 12 GB)
-# WORK   scratch for the intermediate sparse image (about 10 GB; may be NFS)
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
+# spec: HYPERVISOR.md -- devvm.sh image | up | ip | ssh [CMD...] | snap NAME | revert NAME | down | destroy
+#   The Mavericks guest that the HVF kext is developed in: VMware Fusion on a 10.9 host, nested VT-x on
+#   (vhv.enable), 2 vCPUs, gdb stub and a serial log. No GUI install: `image` runs Apple's installer from
+#   InstallESD.dmg onto a disk image on the host (needs sudo), adds a first-boot script that makes the
+#   vagrant user and turns on sshd, and converts the result to a VMDK.
+#   MEDIA  InstallESD.dmg, e.g. from: longboat media fetch 10.9 --into DIR
+#   VMDIR  where the VM lives (local disk; about 12 GB)
+#   WORK   scratch for the intermediate sparse image (about 10 GB; may be NFS)
 set -e
 MEDIA=${MEDIA:-$HOME/Documents/code/vm-media/mavericks-10.9/InstallESD.dmg}
 VMDIR=${VMDIR:-$HOME/vm-scratch/hvfdev.vmwarevm}
@@ -22,7 +21,7 @@ GUSER=vagrant
 mac() { sed -n 's/^ethernet0.generatedAddress = "\(.*\)"/\1/p' "$VMX"; }
 ip() {
   m=$(mac); [ -n "$m" ] || { echo "no MAC yet; has the VM booted?" >&2; return 1; }
-  # Last lease for our MAC in Fusion's NAT DHCP server.
+  # spec: HYPERVISOR.md -- Last lease for our MAC in Fusion's NAT DHCP server.
   awk -v m="$m" '/^lease /{a=$2} /hardware ethernet/{h=$3; sub(";","",h); if (tolower(h)==tolower(m)) last=a} END{if(last)print last; else exit 1}' \
     /var/db/vmware/vmnet-dhcpd-vmnet8.leases
 }
@@ -38,7 +37,7 @@ image)
   [ ! -e "$VMDIR/disk.vmdk" ] || { echo "$VMDIR/disk.vmdk exists" >&2; exit 1; }
   mkdir -p "$VMDIR" "$WORK"
   [ -f "$KEY" ] || ssh-keygen -q -t rsa -b 3072 -N '' -C hvfdev -f "$KEY"
-  # Mount points must be on a local disk: mounting HFS on an NFS directory fails ("no mountable file systems").
+  # spec: HYPERVISOR.md -- Mount points must be on a local disk: mounting HFS on an NFS directory fails ("no mountable file systems").
   MNT=$(mktemp -d /tmp/hvfdev.XXXXXX); ESD=$MNT/esd; TGT=$MNT/target; IMG=$WORK/hvfdev.sparseimage
   cleanup() { hdiutil detach "$TGT" -force >/dev/null 2>&1 || true; hdiutil detach "$ESD" -force >/dev/null 2>&1 || true; }
   trap cleanup EXIT
@@ -48,7 +47,7 @@ image)
   sudo hdiutil attach "$IMG" -mountpoint "$TGT" -nobrowse -noverify -owners on
   sudo installer -verboseR -pkg "$ESD/Packages/OSInstall.mpkg" -target "$TGT"
 
-  # Skip Setup Assistant; make the user and enable sshd on first boot.
+  # spec: HYPERVISOR.md -- Skip Setup Assistant; make the user and enable sshd on first boot.
   sudo touch "$TGT/private/var/db/.AppleSetupDone"
   sudo mkdir -p "$TGT/usr/local/hvfdev"
   sudo tee "$TGT/usr/local/hvfdev/firstboot.sh" >/dev/null <<EOF

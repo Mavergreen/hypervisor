@@ -1,6 +1,7 @@
 #!/bin/sh
-# Runs on the machine under test; tools/metal.sh sends it there on stdin, or
-# starts the copy in ~/hvf. usage: sh -s VERB ARGS
+# platform: macOS-only -- drives 10.9 kext, QEMU, or bare-metal test host
+# spec: HYPERVISOR.md -- Runs on the machine under test; tools/metal.sh sends it there on stdin, or
+#   starts the copy in ~/hvf. usage: sh -s VERB ARGS
 #   state            what the runner needs to know, as key=value lines
 #   canary           2 GB written beforehand, read from the disk: ok, damaged, none
 #   unlocked         may the real kext be loaded here?
@@ -22,7 +23,7 @@ case ${1:-} in
 state)
     echo "session=$(sysctl -n kern.bootsessionuuid)"
     echo "model=$(sysctl -n hw.model)"
-    # An automount that nobody has touched is a map, not a volume of type nfs.
+    # spec: HYPERVISOR.md -- An automount that nobody has touched is a map, not a volume of type nfs.
     echo "nfs=$(mount | awk '/\(nfs/ { print $3 }' | tr '\n' ' ' | sed 's/ $//')"
     echo "disk0s4=$(yes_if sh -c 'mount | grep -q "^/dev/disk0s4 "')"
     echo "fusion=$(yes_if sh -c 'kextstat | grep -q com.vmware.kext.vmx86')"
@@ -39,7 +40,7 @@ start)
     r=$2
     set -e
     : > $R/$r.out; : > $M/$r.expected; date +%s > $M/$r.began
-    # The detached child records its own PID before publishing the launch ID.
+    # spec: HYPERVISOR.md -- The detached child records its own PID before publishing the launch ID.
     id=${3:?launch identifier required}
     nohup sh "$HOME/hvf/tools/metal-rung.sh" run "$r" "$id" > /dev/null 2>&1 < /dev/null &
     n=0
@@ -48,7 +49,7 @@ start)
         sleep 1
     done ;;
 since)
-    # Looked at before the output is read: what ended has written everything.
+    # spec: HYPERVISOR.md -- Looked at before the output is read: what ended has written everything.
     r=$2 running=no
     boot=$(sysctl -n kern.bootsessionuuid) || exit 1
     if [ "$(cat $M/$r.id 2>/dev/null)" != "${4:?launch identifier required}" ]; then
@@ -85,7 +86,7 @@ exec > $R/$r.out 2>&1
 P="sudo -n ./probe/hvf_probe" K=/tmp/hvf-load/hvf.kext work= loads=
 if virtual; then soak=300 long=${METAL_LONG:-20}; else soak=10000 long=${METAL_LONG:-240}; fi
 
-# To the platter: a reset must not take the name of the step with it.
+# spec: HYPERVISOR.md -- To the platter: a reset must not take the name of the step with it.
 flush() { /usr/bin/python -c 'import fcntl, sys; fcntl.fcntl(open(sys.argv[1], "a"), 51)' $R/$r.out; }
 stop() { [ -z "$work$loads" ] || kill $work $loads 2> /dev/null; work= loads=; }
 alpine= spinner=
@@ -114,20 +115,20 @@ load() { loaded || make load HVF_VMX_IMPL=real > $R/load.out 2>&1 || { tail -5 $
 unload() { ! loaded || { sudo -n kextunload -b com.schmonz.hvf && ! loaded; }; }
 wired() { vm_stat | awk '/Pages wired down/ { sub(/\./, "", $4); print $4 }'; }
 probe() { $P "$@" > $R/probe.out 2>&1; rc=$?; grep -v '^PASS' $R/probe.out | grep .; return $rc; }
-# Another process's floating point, beside everything the rung does.
+# spec: HYPERVISOR.md -- Another process's floating point, beside everything the rung does.
 sums() { awk 'BEGIN { for (i = 1; i < 200000; i++) { s += sin(i) * sqrt(i); t = t * 0.999 + s / i } printf "%.17g %.17g\n", s, t }'; }
 beside() {
     ref=$(sums)
     while :; do if [ "$(sums)" = "$ref" ]; then echo right; else echo wrong; fi; sleep 2; done >> $R/$r.sums
 }
 busy() { i=0; while [ $i -lt $(sysctl -n hw.logicalcpu) ]; do yes > /dev/null & loads="$loads $!"; i=$((i + 1)); done; }
-# Sleeps for about a minute; the clock wakes it. A wake by the clock may be a
-# dark one, which would go back to sleep: caffeinate stops that.
+# spec: HYPERVISOR.md -- Sleeps for about a minute; the clock wakes it. A wake by the clock may be a
+#   dark one, which would go back to sleep: caffeinate stops that.
 nap() {
     say "sleep $1"
     began=$(date +%s); n=0
     sudo -n pmset relative wake 60 && sudo -n pmset sleepnow || fail "pmset"
-    # It reads 0 on the way to sleep, so a change alone is not a waking.
+    # spec: HYPERVISOR.md -- It reads 0 on the way to sleep, so a change alone is not a waking.
     until [ "$(sysctl -n kern.waketime | sed 's/.*{ sec = \([0-9]*\),.*/\1/')" -gt $began ]; do
         sleep 2; n=$((n + 1)); [ $n -lt 90 ] || fail "it did not sleep and wake"
     done
@@ -143,13 +144,13 @@ wake_read() {
     [ -n "$expected" ] && [ "$actual" = "RESULT disk-read $expected" ]
 }
 
-# Kernel arguments for Alpine on this machine, if it needs its own.
+# spec: HYPERVISOR.md -- Kernel arguments for Alpine on this machine, if it needs its own.
 [ ! -e $M/kargs ] || export ALPINE_KARGS="$(cat $M/kargs)"
 : > $R/activity
 echo "rung $r on $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), $(date)"
 say "before"
 unload || fail "a kext from before does not unload"
-# The first sleep since a boot leaves the system itself holding more memory.
+# spec: HYPERVISOR.md -- The first sleep since a boot leaves the system itself holding more memory.
 [ "$r" != 7c ] || { echo "wired pages before any sleep of ours: $(wired)"; nap "with no kext"; sleep 20; }
 wired_settle || fail "wired pages never settled"
 w0=$(wired); : > $R/$r.sums; beside & work=$!
@@ -208,7 +209,7 @@ case $r in
     if ! sh tests/endurance.sh report > $R/report 2>&1; then
         cat $R/report
         [ "$(grep '^FAIL' $R/report | cut -d: -f2)" = " zones" ] || fail "the report"
-        # Zones alone: is it the kext? Counted, not guessed.
+        # spec: HYPERVISOR.md -- Zones alone: is it the kext? Counted, not guessed.
         step "allocations inside the kext" sh tests/ioctl-alloc.sh
     else cat $R/report; fi ;;
 7a|7b)
@@ -257,7 +258,7 @@ echo "$right floating-point results beside it right, $wrong wrong"
 [ $wrong -eq 0 ] && [ $right -ge 1 ] || fail "another process's floating point"
 wired_settle || fail "wired pages never settled"
 w1=$(wired); echo "wired pages: $w0 before, $w1 after"
-# The tests inside have tighter limits. This is for what they cannot see.
+# spec: HYPERVISOR.md -- The tests inside have tighter limits. This is for what they cannot see.
 [ $((w1 - w0)) -le ${METAL_WIRED:-2000} ] || fail "wired pages went from $w0 to $w1"
 echo "RUNG PASS"
 flush
