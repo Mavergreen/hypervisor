@@ -156,6 +156,24 @@ int hvf_tsc_sync(struct hvf_vcpu *v) {
     return 1;
 }
 
+static int tsc_sample_base(struct hvf_tsc *base) {
+    boolean_t intr = ml_set_interrupts_enabled(FALSE);
+    int fail = 1;
+    base->bias = 0;
+    base->valid = 0;
+    for (int i = 0; i < 3; i++) {
+        uint64_t before = ordered_tsc();
+        uint64_t ns = mach_absolute_time();
+        uint64_t after = ordered_tsc();
+        if (after - before < ticks_per_ms) {
+            fail = hvf_tsc_update(base, ns_to_ticks, ticks_per_ms, before, ns, after);
+            break;
+        }
+    }
+    (void)ml_set_interrupts_enabled(intr);
+    return fail;
+}
+
 int hvf_tsc_msr(struct hvf_vcpu *v, uint64_t *value, int write) {
     if (hvf_vmcs_enter(v)) return 1;
     int fail = hvf_tsc_sync(v);
@@ -276,7 +294,19 @@ fail:
     return 1;
 }
 
-int hvf_vmx_vm_create(struct hvf_vm **vm) {
+static void vm_locks_free(struct hvf_vm *vm) {
+    for (uint32_t i = 0; i < HVF_MAX_VCPU; i++) {
+        if (vm->vcpu_lock[i]) {
+            lck_mtx_free(vm->vcpu_lock[i], hvf_grp);
+            vm->vcpu_lock[i] = NULL;
+        }
+    }
+    if (vm->vm_lock) { lck_mtx_free(vm->vm_lock, hvf_grp); vm->vm_lock = NULL; }
+    if (vm->ept_lock) { lck_rw_free(vm->ept_lock, hvf_grp); vm->ept_lock = NULL; }
+}
+
+int hvf_vmx_vm_create(struct hvf_vm **vm, volatile uint32_t *kick_flag,
+                      volatile int *in_run) {
     struct hvf_vm *p;
     uint64_t cap, cap2 = 0;
     /* Need EPT with a 4-level walk (bit 6) and write-back structures (bit 14). */
@@ -291,9 +321,22 @@ int hvf_vmx_vm_create(struct hvf_vm **vm) {
     }
     p = (struct hvf_vm *)_MALLOC(sizeof(*p), M_TEMP, M_WAITOK | M_ZERO);
     if (!p) return 1;
+    p->kick_flag = kick_flag ? kick_flag : p->kick_flag_buf;
+    p->in_run = in_run ? in_run : p->in_run_buf;
     p->ept_lock = lck_rw_alloc_init(hvf_grp, LCK_ATTR_NULL);
-    if (!p->ept_lock) { _FREE(p, M_TEMP); return 1; }
-    if (hvf_ept_init(&p->ept)) { lck_rw_free(p->ept_lock, hvf_grp); _FREE(p, M_TEMP); return 1; }
+    p->vm_lock = lck_mtx_alloc_init(hvf_grp, LCK_ATTR_NULL);
+    if (!p->ept_lock || !p->vm_lock) { vm_locks_free(p); _FREE(p, M_TEMP); return 1; }
+    for (uint32_t i = 0; i < HVF_MAX_VCPU; i++) {
+        p->vcpu_lock[i] = lck_mtx_alloc_init(hvf_grp, LCK_ATTR_NULL);
+        if (!p->vcpu_lock[i]) { vm_locks_free(p); _FREE(p, M_TEMP); return 1; }
+    }
+    if (hvf_ept_init(&p->ept)) { vm_locks_free(p); _FREE(p, M_TEMP); return 1; }
+    if (tsc_sample_base(&p->tsc_base)) {
+        hvf_ept_destroy(&p->ept);
+        vm_locks_free(p);
+        _FREE(p, M_TEMP);
+        return 1;
+    }
     *vm = p;
     return 0;
 }
@@ -303,7 +346,7 @@ void hvf_vmx_vm_destroy(struct hvf_vm *vm) {
     for (uint32_t i = 0; i < HVF_MAX_VCPU; i++) hvf_vmx_vcpu_destroy(vm, i);
     hvf_ept_destroy(&vm->ept);
     while ((r = vm->ranges)) { vm->ranges = r->next; range_free(r); }
-    lck_rw_free(vm->ept_lock, hvf_grp);
+    vm_locks_free(vm);
     _FREE(vm, M_TEMP);
 }
 
@@ -380,7 +423,8 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         int fail;
         if (v->used) continue;
         memset(v, 0, sizeof(*v));
-        hvf_kick_reset(i);          /* a kick meant for the slot's last owner */
+        hvf_kick_reset(vm, i);      /* a kick meant for the slot's last owner */
+        v->tsc = vm->tsc_base;
         v->dr6 = DR6_FIXED1;
         v->last_apic = -1;
         v->tlb_flush = 1;

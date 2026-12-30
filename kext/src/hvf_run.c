@@ -230,20 +230,21 @@ static inline uint32_t seg_desc_limit(uint16_t sel) {
     return ok ? lim : ~0u;
 }
 
-/* One flag per vcpu slot: 0, or 1 once a kick is waiting to be reported.
-   Outside any VM so that a kick needs no lock and cannot touch freed memory. */
-static volatile UInt32 hvf_kick_flag[HVF_MAX_VCPU];
-/* Set while a run call is on that slot. Only counted, never acted on. */
-static volatile int hvf_in_run[HVF_MAX_VCPU];
-
-void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) {
-    (void)vm;
-    if (vcpu >= HVF_MAX_VCPU) return;
-    hvf_count_kick(hvf_in_run[vcpu]);
-    (void)OSCompareAndSwap(0, 1, &hvf_kick_flag[vcpu]);
+/* Per-VM kick flags live in caller-owned arrays (or vm's fallback arrays)
+   so a kick needs no lock and cannot touch freed memory. */
+void hvf_vmx_vcpu_kick_slot(volatile uint32_t *kick_flag, volatile int *in_run,
+                            uint32_t vcpu) {
+    if (!kick_flag || vcpu >= HVF_MAX_VCPU) return;
+    hvf_count_kick(in_run ? in_run[vcpu] : 0);
+    (void)OSCompareAndSwap(0, 1, (volatile UInt32 *)&kick_flag[vcpu]);
 }
-void hvf_kick_reset(uint32_t vcpu) {
-    if (vcpu < HVF_MAX_VCPU) (void)OSCompareAndSwap(1, 0, &hvf_kick_flag[vcpu]);
+void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) {
+    if (!vm) return;
+    hvf_vmx_vcpu_kick_slot(vm->kick_flag, vm->in_run, vcpu);
+}
+void hvf_kick_reset(struct hvf_vm *vm, uint32_t vcpu) {
+    if (!vm || !vm->kick_flag || vcpu >= HVF_MAX_VCPU) return;
+    (void)OSCompareAndSwap(1, 0, (volatile UInt32 *)&vm->kick_flag[vcpu]);
 }
 
 /* A kick found before the first entry of a run: report what the CPU would
@@ -318,7 +319,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
        after this check and interrupts this CPU is pending at the entry and
        ends it at once. One that does not interrupt is seen after the next
        host interrupt. */
-    if (OSCompareAndSwap(1, 0, &hvf_kick_flag[vcpu])) {
+    if (OSCompareAndSwap(1, 0, (volatile UInt32 *)&vm->kick_flag[vcpu])) {
         /* After an entry, the VMCS already describes a host-interrupt exit. */
         if (!entered) {
             synth_host_intr_exit(v);
@@ -538,16 +539,16 @@ int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,
     *exit_reason = 0;
     *qualification = 0;
     *kicked = HVF_RUN_HOSTINTR;
-    if (vcpu >= HVF_MAX_VCPU) return 1;
+    if (!vm || vcpu >= HVF_MAX_VCPU) return 1;
     if (reenter > 64) reenter = 64;
     /* Interrupts are on between entries, so the host handles the interrupt
        that ended each one, and may run another thread here. Returning after
        a bounded number lets signals reach the caller. */
-    hvf_in_run[vcpu] = 1;
+    vm->in_run[vcpu] = 1;
     for (unsigned n = 0;; n++) {
         r = run_once(vm, vcpu, n, exit_reason, qualification, kicked);
         if (r || *exit_reason != 1 || *kicked != HVF_RUN_HOSTINTR || n >= reenter) break;
     }
-    hvf_in_run[vcpu] = 0;
+    vm->in_run[vcpu] = 0;
     return r;
 }

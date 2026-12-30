@@ -162,6 +162,14 @@ struct hvf_vm {
        vcpu is in the guest while a page is taken away. */
     struct hvf_range *ranges;
     lck_rw_t        *ept_lock;
+    lck_mtx_t       *vm_lock;
+    lck_mtx_t       *vcpu_lock[HVF_MAX_VCPU];
+    volatile int     dying[HVF_MAX_VCPU];
+    volatile uint32_t kick_flag_buf[HVF_MAX_VCPU];
+    volatile int     in_run_buf[HVF_MAX_VCPU];
+    volatile uint32_t *kick_flag;
+    volatile int    *in_run;
+    struct hvf_tsc   tsc_base;
 };
 
 static inline int hvf_canonical(uint64_t v) { return (uint64_t)((int64_t)(v << 16) >> 16) == v; }
@@ -215,7 +223,7 @@ void hvf_vmcs_clear(struct hvf_vcpu *v);
 void hvf_vmcs_clear_all(struct hvf_vm *vm);
 
 /* hvf_run.c */
-void hvf_kick_reset(uint32_t vcpu);
+void hvf_kick_reset(struct hvf_vm *vm, uint32_t vcpu);
 /* 1 and *val set if the field is one a kick-only return stands in for. */
 int  hvf_synth_read(struct hvf_vcpu *v, uint32_t field, uint64_t *val);
 

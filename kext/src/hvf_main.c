@@ -33,6 +33,8 @@ static struct hvf_vm *g_vm = NULL;   /* the one VM, owned by whoever has the dev
    this turns away a run that starts after that one, which would otherwise
    keep the destroyer waiting for the vcpu lock. */
 static volatile int g_dying[HVF_MAX_VCPU];
+static volatile uint32_t g_kick_flag[HVF_MAX_VCPU];
+static volatile int g_in_run[HVF_MAX_VCPU];
 /* The device opens exclusively: there is one VM, and a second opener could
    drive or destroy it. Close is called once, when the last descriptor from
    that open goes away. */
@@ -89,8 +91,10 @@ static int hvf_ioctl_vm(u_long cmd, caddr_t data) {
     switch (cmd) {
     case HVF_IOC_VM_CREATE: {
         struct hvf_vm *vm = NULL;
+        uint32_t i;
         if (g_vm) return EBUSY;
-        if (hvf_vmx_vm_create(&vm)) return ENOMEM;
+        for (i = 0; i < HVF_MAX_VCPU; i++) { g_kick_flag[i] = 0; g_in_run[i] = 0; }
+        if (hvf_vmx_vm_create(&vm, g_kick_flag, g_in_run)) return ENOMEM;
         g_vm = vm;
         return 0;
     }
@@ -215,7 +219,7 @@ static int hvf_ioctl(dev_t dev, u_long cmd, caddr_t data, int fflag, proc_t p) {
         return hvf_vmx_raw_caps((struct hvf_rawcaps *)data) ? EINVAL : 0;
     case HVF_IOC_VCPU_KICK:
         /* No lock: this must get through while a run holds the vcpu's. */
-        hvf_vmx_vcpu_kick(NULL, ((struct hvf_vcpu_args *)data)->vcpu);
+        hvf_vmx_vcpu_kick_slot(g_kick_flag, g_in_run, ((struct hvf_vcpu_args *)data)->vcpu);
         return 0;
     case HVF_IOC_REG_READ: case HVF_IOC_REG_WRITE:
     case HVF_IOC_VMCS_READ: case HVF_IOC_VMCS_WRITE:

@@ -81,5 +81,33 @@ int main(void) {
     assert(!hvf_tsc_update(&c, factor, rate/1000, 1033936765, 22649697748249ull, 1033936765));
     uint64_t elapsed = offset + 1033936765 - 291227812485ull;
     assert(elapsed > rate/5 && elapsed < rate/5 + rate/1000);
+
+    /* Shared VM TSC baseline: vcpu0 created before a simulated sleep reset
+       and vcpu1 created after both compute the same lost correction. */
+    {
+        struct hvf_tsc base = {0, 0};
+        uint64_t t0_raw = 50 * second, t0_ns = 40000000000ull;
+        offset = 0;
+        assert(!hvf_tsc_update(&base, scale, ms, t0_raw, t0_ns, t0_raw));
+        assert(base.valid);
+
+        struct hvf_tsc v0 = base;
+        uint64_t v0_off;
+        offset = 0;
+        assert(!hvf_tsc_update(&v0, scale, ms, t0_raw + second, t0_ns + 1000000000ull, t0_raw + second));
+        assert(offset == 0);
+
+        uint64_t wake_ns = t0_ns + 1500000000ull, wake_raw = second;
+        assert(!hvf_tsc_update(&v0, scale, ms, wake_raw, wake_ns, wake_raw));
+        v0_off = offset;
+        assert(v0_off + wake_raw == t0_raw + 1500 * ms);
+
+        struct hvf_tsc v1 = base;
+        offset = 0;
+        assert(!hvf_tsc_update(&v1, scale, ms, wake_raw, wake_ns, wake_raw));
+        assert(offset == v0_off);
+        assert(v1.bias == v0.bias);
+    }
+
     puts("TSC TEST PASS");
 }

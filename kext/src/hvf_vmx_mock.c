@@ -4,7 +4,7 @@
 #include <sys/malloc.h>
 #include <string.h>
 
-#define HVF_MOCK_MAX_VCPU 4
+#define HVF_MOCK_MAX_VCPU HVF_MAX_VCPU
 #define HVF_MOCK_NREG     HV_X86_REG_MAX_LOCAL
 #define HV_X86_REG_MAX_LOCAL 51   /* mirrors hv.h HV_X86_REGISTERS_MAX */
 #define HVF_MOCK_MAX_VMCS 0x6c02  /* covers standard VMCS field encodings */
@@ -26,8 +26,10 @@ struct hvf_vm {
 int hvf_vmx_global_init(void) { return 0; }
 void hvf_vmx_global_fini(void) {}
 
-int hvf_vmx_vm_create(struct hvf_vm **vm) {
+int hvf_vmx_vm_create(struct hvf_vm **vm, volatile uint32_t *kick_flag,
+                      volatile int *in_run) {
     struct hvf_vm *p = (struct hvf_vm *)_MALLOC(sizeof(*p), M_TEMP, M_WAITOK | M_ZERO);
+    (void)kick_flag; (void)in_run;
     if (!p) return 1;
     *vm = p;
     return 0;
@@ -142,6 +144,10 @@ int hvf_vmx_fpstate_write(struct hvf_vm *vm, uint32_t vcpu, const void *buf, uin
 }
 
 void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) { (void)vm; (void)vcpu; }
+void hvf_vmx_vcpu_kick_slot(volatile uint32_t *kick_flag, volatile int *in_run,
+                            uint32_t vcpu) {
+    (void)kick_flag; (void)in_run; (void)vcpu;
+}
 void hvf_vmx_vm_clear_all(struct hvf_vm *vm) { (void)vm; }
 void hvf_vmx_set_sleeping(int sleeping) { (void)sleeping; }
 
