@@ -5,18 +5,52 @@
 #include "hvf_ioctl.h"
 
 #include <fcntl.h>
+#include <spawn.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <string.h>
 #include <mach/mach_time.h>
 
+#ifndef HVF_DEV_PATH
+#define HVF_DEV_PATH "/dev/hvf"
+#endif
+#ifndef HVF_KEXT_PATH
+#define HVF_KEXT_PATH "/Library/Extensions/hypervisor.kext"
+#endif
+#ifndef HVF_KEXTLOAD_PATH
+#define HVF_KEXTLOAD_PATH "/sbin/kextload"
+#endif
+#ifndef HVF_CAN_LOAD
+#define HVF_CAN_LOAD (geteuid() == 0)
+#endif
+
 static int g_fd = -1;
+
+static int try_load_kext(void) {
+    if (!HVF_CAN_LOAD) return 0;
+    if (access(HVF_KEXT_PATH, F_OK) != 0) return 0;
+    pid_t pid;
+    char *const argv[] = { (char *)HVF_KEXTLOAD_PATH, (char *)HVF_KEXT_PATH, NULL };
+    char *const envp[] = { (char *)"PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL };
+    if (posix_spawn(&pid, HVF_KEXTLOAD_PATH, NULL, NULL, argv, envp) != 0) return 0;
+    int status = 0;
+    pid_t r;
+    do {
+        r = waitpid(pid, &status, 0);
+    } while (r < 0 && errno == EINTR);
+    return r == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
 
 static hv_return_t ensure_open(void) {
     if (g_fd >= 0) return HV_SUCCESS;
     /* Not inherited across exec; the kext allows one open at a time. */
-    g_fd = open("/dev/hvf", O_RDWR | O_CLOEXEC);
+    g_fd = open(HVF_DEV_PATH, O_RDWR | O_CLOEXEC);
     if (g_fd >= 0) return HV_SUCCESS;
+    if (errno == ENOENT && try_load_kext()) {
+        g_fd = open(HVF_DEV_PATH, O_RDWR | O_CLOEXEC);
+        if (g_fd >= 0) return HV_SUCCESS;
+    }
     return errno == EBUSY ? HV_BUSY : HV_NO_DEVICE;
 }
 
