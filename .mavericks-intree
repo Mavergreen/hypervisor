@@ -1,1 +1,1 @@
-dist/  CI stages release artifacts here for upload-artifact; assert-tree-clean ignores it.
+dist/  # CI stages release artifacts here for upload-artifact; assert-tree-clean ignores it.
