@@ -279,6 +279,15 @@ int hvf_vmx_global_init(void) {
     ticks_per_ms = info.hz / 1000;
     ns_to_ticks = info.n2t;
     if (!ticks_per_ms || !ns_to_ticks) return 1;
+    {
+        const uint64_t two_gib = 2ull << 30;
+        uint64_t limit = (max_mem / 4) * 3;
+        if (max_mem > two_gib && max_mem - two_gib < limit)
+            limit = max_mem - two_gib;
+        if (limit < max_mem / 2)
+            limit = max_mem / 2;
+        hvf_wired_set_limit(limit);
+    }
     hvf_grp = lck_grp_alloc_init("hvf.vm", LCK_GRP_ATTR_NULL);
     if (!hvf_grp) return 1;
     if (host_vmxon(FALSE) != VMX_OK) { lck_grp_free(hvf_grp); hvf_grp = NULL; return 1; }
@@ -296,17 +305,39 @@ struct hvf_range {
     struct hvf_pin    pin;
 };
 
-static struct hvf_range *range_new(uint64_t uva, uint64_t gpa, uint64_t size) {
-    struct hvf_range *r = (struct hvf_range *)_MALLOC(sizeof(*r), M_TEMP, M_WAITOK | M_ZERO);
-    if (!r) return NULL;
+static struct hvf_range *range_alloc(uint64_t uva, uint64_t gpa, uint64_t size,
+                                     int charge, int *errp) {
+    struct hvf_range *r;
+    if (charge && hvf_wired_reserve(size)) {
+        if (errp) *errp = ENOMEM;
+        return NULL;
+    }
+    r = (struct hvf_range *)_MALLOC(sizeof(*r), M_TEMP, M_WAITOK | M_ZERO);
+    if (!r) {
+        if (charge) hvf_wired_release(size);
+        if (errp) *errp = ENOMEM;
+        return NULL;
+    }
     r->gpa = gpa; r->size = size; r->uva = uva;
-    if (hvf_user_pin(&r->pin, current_task(), uva, size)) { _FREE(r, M_TEMP); return NULL; }
+    if (hvf_user_pin(&r->pin, current_task(), uva, size)) {
+        _FREE(r, M_TEMP);
+        if (charge) hvf_wired_release(size);
+        if (errp) *errp = EINVAL;
+        return NULL;
+    }
+    if (errp) *errp = 0;
     return r;
 }
-static void range_free(struct hvf_range *r) {
+static void range_free_raw(struct hvf_range *r) {
     if (!r) return;
     hvf_user_unpin(&r->pin);
     _FREE(r, M_TEMP);
+}
+static void range_free(struct hvf_range *r) {
+    if (!r) return;
+    uint64_t size = r->size;
+    range_free_raw(r);
+    hvf_wired_release(size);
 }
 
 /* Calls fn(vm, gpa, hpa, arg) for each page of the range, with the physical
@@ -335,12 +366,18 @@ static int page_is_mapped_to(struct hvf_vm *vm, uint64_t gpa, uint64_t hpa, uint
 
 /* A fresh pin on part of a range that is already mapped, for when the rest
    of it goes away. The caller's address space may have changed since the
-   map call, so the new pin must hold the very pages the guest is using. */
+   map call, so the new pin must hold the very pages the guest is using.
+   No new wired reservation is taken: these pages are already accounted for
+   by the parent range being split. */
 static struct hvf_range *range_part(struct hvf_vm *vm, struct hvf_range *r,
-                                    uint64_t gpa, uint64_t size) {
+                                    uint64_t gpa, uint64_t size, int *errp) {
     uint64_t done;
-    struct hvf_range *n = range_new(r->uva + (gpa - r->gpa), gpa, size);
-    if (n && range_each_page(vm, n, &done, page_is_mapped_to, 0)) { range_free(n); n = NULL; }
+    struct hvf_range *n = range_alloc(r->uva + (gpa - r->gpa), gpa, size, 0, errp);
+    if (n && range_each_page(vm, n, &done, page_is_mapped_to, 0)) {
+        range_free_raw(n);
+        n = NULL;
+        if (errp) *errp = EINVAL;
+    }
     return n;
 }
 
@@ -349,33 +386,39 @@ static struct hvf_range *range_part(struct hvf_vm *vm, struct hvf_range *r,
    or, on failure, nothing. Caller holds ept_lock exclusively. */
 static int carve(struct hvf_vm *vm, uint64_t gpa, uint64_t size) {
     uint64_t end = gpa + size;
+    uint64_t carved = 0;
+    int err = 0;
     struct hvf_range *r, **pp, *left = NULL, *right = NULL;
     for (r = vm->ranges; r; r = r->next) {
         uint64_t rend = r->gpa + r->size;
-        if (r->gpa < gpa && gpa < rend && !(left = range_part(vm, r, r->gpa, gpa - r->gpa)))
+        if (r->gpa < gpa && gpa < rend
+            && !(left = range_part(vm, r, r->gpa, gpa - r->gpa, &err)))
             goto fail;
-        if (r->gpa < end && end < rend && !(right = range_part(vm, r, end, rend - end)))
+        if (r->gpa < end && end < rend
+            && !(right = range_part(vm, r, end, rend - end, &err)))
             goto fail;
     }
     for (pp = &vm->ranges; (r = *pp); ) {
         uint64_t rend = r->gpa + r->size;
         if (r->gpa < end && gpa < rend) {
             uint64_t lo = r->gpa > gpa ? r->gpa : gpa, hi = rend < end ? rend : end;
+            carved += hi - lo;
             /* Cached translations go at the INVEPT before the next entry. */
             for (; lo < hi; lo += 0x1000) hvf_ept_unmap_page(&vm->ept, lo);
             *pp = r->next;
-            range_free(r);
+            range_free_raw(r);
         } else {
             pp = &r->next;
         }
     }
+    if (carved) hvf_wired_release(carved);
     if (left)  { left->next = vm->ranges;  vm->ranges = left; }
     if (right) { right->next = vm->ranges; vm->ranges = right; }
     return 0;
 fail:
-    range_free(left);
-    range_free(right);
-    return 1;
+    range_free_raw(left);
+    range_free_raw(right);
+    return err ? err : EINVAL;
 }
 
 static void vm_locks_free(struct hvf_vm *vm) {
@@ -450,20 +493,23 @@ int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
     struct hvf_range *r;
     uint32_t perms = 0;
     uint64_t done = 0;
-    if (!vm || task != current_task() || gpa_range_bad(gpa, size) || (uva & 0xfff)) return 1;
-    if (flags_to_perms(flags, &perms)) return 1;
+    int err = 0;
+    if (!vm || task != current_task() || gpa_range_bad(gpa, size) || (uva & 0xfff)) return EINVAL;
+    if (flags_to_perms(flags, &perms)) return EINVAL;
     /* Everything that can fail for want of memory comes before the old
        mapping is touched. */
-    r = range_new(uva, gpa, size);
-    if (!r) return 1;
+    r = range_alloc(uva, gpa, size, 1, &err);
+    if (!r) return err;
     lck_rw_lock_exclusive(vm->ept_lock);
-    if (hvf_ept_reserve(&vm->ept, gpa, size) || carve(vm, gpa, size)) goto fail;
+    if (hvf_ept_reserve(&vm->ept, gpa, size)) { err = ENOMEM; goto fail; }
+    if ((err = carve(vm, gpa, size)) != 0) goto fail;
     if (range_each_page(vm, r, &done, page_install, perms)) {
         /* The pin has a hole. Take back what this call installed before
            letting the pages go, or the guest keeps access to memory nobody
            holds. What was mapped here before is gone. */
         for (uint64_t undo = 0; undo < done; undo += 0x1000)
             hvf_ept_unmap_page(&vm->ept, gpa + undo);
+        err = EINVAL;
         goto fail;
     }
     r->next = vm->ranges;
@@ -473,12 +519,12 @@ int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
 fail:
     lck_rw_unlock_exclusive(vm->ept_lock);
     range_free(r);
-    return 1;
+    return err;
 }
 
 int hvf_vmx_vm_unmap(struct hvf_vm *vm, uint64_t gpa, uint64_t size) {
     int r;
-    if (!vm || gpa_range_bad(gpa, size)) return 1;
+    if (!vm || gpa_range_bad(gpa, size)) return EINVAL;
     lck_rw_lock_exclusive(vm->ept_lock);
     r = carve(vm, gpa, size);
     lck_rw_unlock_exclusive(vm->ept_lock);
@@ -513,31 +559,40 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         v->last_apic = -1;
         v->tlb_flush = 1;
         v->loaded_cpu = -1;
-        if (hvf_page_alloc(&v->vmcs)) return 1;
+        if (hvf_wired_reserve(HVF_VCPU_WIRED_BYTES)) return 1;
+        if (hvf_page_alloc(&v->vmcs)) goto fail_reserve;
         /* The region starts with the VMCS revision identifier. */
         *(uint32_t *)v->vmcs.va = (uint32_t)hvf_rdmsr(MSR_VMX_BASIC) & 0x7fffffffu;
         /* VMCLEAR must precede the first VMPTRLD of a region. */
         intr = ml_set_interrupts_enabled(FALSE);
         fail = vmx_vmclear(v->vmcs.pa);
         (void)ml_set_interrupts_enabled(intr);
-        if (fail) { hvf_page_free(&v->vmcs); return 1; }
+        if (fail) goto fail_vmcs_alloc;
         /* Guest IA32_EFER is loaded on every entry, so it must not start out
            as whatever the region held. The field exists only with the EFER
            controls; without them the write fails and nothing reads it. */
-        if (hvf_vmcs_enter(v)) { hvf_page_free(&v->vmcs); return 1; }
+        if (hvf_vmcs_enter(v)) goto fail_vmcs_alloc;
         (void)vmx_vmwrite(VMCS_GUEST_EFER, 0);
         fail = vmx_vmwrite(VMCS_TSC_OFFSET, 0) || hvf_tsc_sync(v);
         hvf_vmcs_leave(v);
-        if (fail) { hvf_vmcs_clear(v); hvf_page_free(&v->vmcs); return 1; }
-        if (hvf_msr_init(v)) { hvf_vmcs_clear(v); hvf_page_free(&v->vmcs); return 1; }
-        if (hvf_fpu_init(v)) { hvf_msr_fini(v); hvf_vmcs_clear(v); hvf_page_free(&v->vmcs); return 1; }
-        if (hvf_page_alloc(&v->vapic)) {
-            hvf_fpu_fini(v); hvf_msr_fini(v); hvf_vmcs_clear(v); hvf_page_free(&v->vmcs);
-            return 1;
-        }
+        if (fail) goto fail_vmcs_enter;
+        if (hvf_msr_init(v)) goto fail_vmcs_enter;
+        if (hvf_fpu_init(v)) goto fail_msr;
+        if (hvf_page_alloc(&v->vapic)) goto fail_fpu;
         v->used = 1;
         *vcpuid = i;
         return 0;
+    fail_fpu:
+        hvf_fpu_fini(v);
+    fail_msr:
+        hvf_msr_fini(v);
+    fail_vmcs_enter:
+        hvf_vmcs_clear(v);
+    fail_vmcs_alloc:
+        hvf_page_free(&v->vmcs);
+    fail_reserve:
+        hvf_wired_release(HVF_VCPU_WIRED_BYTES);
+        return 1;
     }
     return 1;
 }
@@ -549,6 +604,7 @@ void hvf_vmx_vcpu_destroy(struct hvf_vm *vm, uint32_t vcpu) {
     hvf_msr_fini(v);
     hvf_fpu_fini(v);
     hvf_page_free(&v->vapic);
+    hvf_wired_release(HVF_VCPU_WIRED_BYTES);
     v->used = 0;
 }
 

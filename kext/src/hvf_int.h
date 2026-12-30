@@ -9,6 +9,7 @@
 #include "hvf_count.h"
 #include <libkern/libkern.h>
 #include <sys/malloc.h>
+#include <sys/errno.h>
 #include <string.h>
 #include <i386/vmx.h>
 #include <i386/machine_routines.h>
@@ -16,6 +17,7 @@
 #include <kern/locks.h>
 #include <kern/task.h>
 #include <kern/clock.h>
+#include <mach/vm_param.h>
 /* Indices into Apple's hv_x86_reg_t (shim hv.h). RIP, RFLAGS and RSP live in
    the VMCS; RAX..R15 live in the shadow array, which is indexed the same way. */
 #define REG_RIP    0
@@ -43,6 +45,8 @@
 #define DR6_FIXED1   0xffff0ff0ull
 #define HVF_NGPR   (REG_R15 + 1)
 #define HVF_MAX_CPU 64
+/* Wired pages owned by one vCPU: vmcs, msr_bitmap, 3 fpu pages, vapic. */
+#define HVF_VCPU_WIRED_BYTES (6ull * PAGE_SIZE)
 
 #define VMCS_PIN_CTLS      0x4000
 #define VMCS_PROC_CTLS     0x4002

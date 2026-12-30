@@ -13,6 +13,32 @@
 static volatile SInt64 c_entries, c_resumes, c_fallbacks, c_kicks, c_running, c_checks, c_total_abs, c_max_abs;
 static volatile SInt64 c_hist[NHIST], c_exits[NREASON];
 static uint64_t hist_abs[NHIST - 1];    /* upper bounds, set at load */
+static volatile UInt64 g_wired_bytes;
+static uint64_t g_wired_limit;
+
+void hvf_wired_set_limit(uint64_t limit) {
+    g_wired_limit = limit;
+}
+uint64_t hvf_wired_bytes(void) {
+    return (uint64_t)g_wired_bytes;
+}
+uint64_t hvf_wired_limit_bytes(void) {
+    return g_wired_limit;
+}
+int hvf_wired_reserve(uint64_t bytes) {
+    uint64_t cur, next, limit = g_wired_limit;
+    if (bytes == 0) return 0;
+    for (;;) {
+        cur = (uint64_t)g_wired_bytes;
+        next = cur + bytes;
+        if (next < cur || next > limit) return 1;
+        if (OSCompareAndSwap64(cur, next, &g_wired_bytes)) return 0;
+    }
+}
+void hvf_wired_release(uint64_t bytes) {
+    if (bytes == 0) return;
+    OSAddAtomic64(-(SInt64)bytes, (volatile SInt64 *)&g_wired_bytes);
+}
 
 void hvf_count_entry(uint32_t reason, uint64_t irqoff_abs) {
     unsigned i = reason & 0xffff;
@@ -63,6 +89,17 @@ static int exits_read SYSCTL_HANDLER_ARGS {
     return err ? err : SYSCTL_OUT(req, "", 1);
 }
 
+static int wired_bytes_read SYSCTL_HANDLER_ARGS {
+    uint64_t v = hvf_wired_bytes();
+    (void)oidp; (void)arg1; (void)arg2;
+    return SYSCTL_OUT(req, &v, sizeof v);
+}
+static int wired_limit_read SYSCTL_HANDLER_ARGS {
+    uint64_t v = hvf_wired_limit_bytes();
+    (void)oidp; (void)arg1; (void)arg2;
+    return SYSCTL_OUT(req, &v, sizeof v);
+}
+
 SYSCTL_DECL(_kern_hvf);
 SYSCTL_NODE(_kern, OID_AUTO, hvf, CTLFLAG_RD | CTLFLAG_LOCKED, 0, "Hypervisor.framework provider");
 #define COUNTER(name, var, is_time, text) \
@@ -80,6 +117,10 @@ SYSCTL_PROC(_kern_hvf, OID_AUTO, irqoff_hist, CTLTYPE_STRING | CTLFLAG_RD | CTLF
             0, 0, hist_read, "A", "entries under 100 us, 1 ms, 10 ms, and the rest");
 SYSCTL_PROC(_kern_hvf, OID_AUTO, exits, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
             0, 0, exits_read, "A", "REASON:COUNT");
+SYSCTL_PROC(_kern_hvf, OID_AUTO, wired_bytes, CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED,
+            0, 0, wired_bytes_read, "QU", "bytes wired across all VMs");
+SYSCTL_PROC(_kern_hvf, OID_AUTO, wired_limit_bytes, CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED,
+            0, 0, wired_limit_read, "QU", "host-wide wired-RAM cap in bytes");
 
 static struct sysctl_oid *const oids[] = {
     &sysctl__kern_hvf, &sysctl__kern_hvf_entries, &sysctl__kern_hvf_resumes,
@@ -87,6 +128,7 @@ static struct sysctl_oid *const oids[] = {
     &sysctl__kern_hvf_kicks_running, &sysctl__kern_hvf_selfchecks,
     &sysctl__kern_hvf_irqoff_total_ns, &sysctl__kern_hvf_irqoff_max_ns,
     &sysctl__kern_hvf_irqoff_hist, &sysctl__kern_hvf_exits,
+    &sysctl__kern_hvf_wired_bytes, &sysctl__kern_hvf_wired_limit_bytes,
 };
 #define NOID (sizeof oids / sizeof oids[0])
 

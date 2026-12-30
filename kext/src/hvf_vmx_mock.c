@@ -2,6 +2,7 @@
 #include "hvf_ioctl.h"
 #include <libkern/libkern.h>
 #include <sys/malloc.h>
+#include <sys/errno.h>
 #include <string.h>
 
 #define HVF_MOCK_MAX_VCPU HVF_MAX_VCPU
@@ -39,7 +40,7 @@ void hvf_vmx_vm_destroy(struct hvf_vm *vm) { if (vm) _FREE(vm, M_TEMP); }
 int hvf_vmx_vm_map(struct hvf_vm *vm, uint64_t uva, uint64_t gpa,
                    uint64_t size, uint32_t flags, task_t task) {
     (void)uva; (void)gpa; (void)size; (void)flags; (void)task;
-    if (!vm) return 1;
+    if (!vm) return EINVAL;
     vm->mapped++;
     return 0;
 }

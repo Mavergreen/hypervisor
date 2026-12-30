@@ -16,4 +16,10 @@ void hvf_count_kick(int running);
 void hvf_count_resume(void);
 /* hvf_vmcs_enter found another hypervisor's VMCS current and fell back. */
 void hvf_count_vmcs_fallback(void);
+/* Host-wide wired-RAM cap and accounting across guest RAM, EPT, and vCPU pages. */
+void     hvf_wired_set_limit(uint64_t limit);
+int      hvf_wired_reserve(uint64_t bytes);
+void     hvf_wired_release(uint64_t bytes);
+uint64_t hvf_wired_bytes(void);
+uint64_t hvf_wired_limit_bytes(void);
 #endif

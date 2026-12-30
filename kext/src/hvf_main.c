@@ -105,12 +105,12 @@ static int hvf_ioctl_vm(u_long cmd, caddr_t data) {
         struct hvf_map_args *a = (struct hvf_map_args *)data;
         if (!g_vm) return EINVAL;
         return hvf_vmx_vm_map(g_vm, a->uva, a->gpa, a->size, a->flags,
-                              current_task()) ? EINVAL : 0;
+                              current_task());
     }
     case HVF_IOC_VM_UNMAP: {
         struct hvf_map_args *a = (struct hvf_map_args *)data;
         if (!g_vm) return EINVAL;
-        return hvf_vmx_vm_unmap(g_vm, a->gpa, a->size) ? EINVAL : 0;
+        return hvf_vmx_vm_unmap(g_vm, a->gpa, a->size);
     }
     case HVF_IOC_VM_PROTECT: {
         struct hvf_map_args *a = (struct hvf_map_args *)data;

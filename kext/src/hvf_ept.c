@@ -1,6 +1,8 @@
 /* Extended page tables, written from Intel SDM Vol 3C, "The Extended Page
    Table Mechanism (EPT)". Four levels, 4 KiB leaves only. */
 #include "hvf_ept.h"
+#include "hvf_count.h"
+#include <mach/vm_param.h>
 #include <string.h>
 #include <sys/malloc.h>
 
@@ -21,9 +23,10 @@ struct hvf_ept_node {
 static struct hvf_ept_node *node_new(struct hvf_ept *ept, int level) {
     size_t sz = sizeof(struct hvf_ept_node)
               + (level > 1 ? 512 * sizeof(struct hvf_ept_node *) : 0);
+    if (hvf_wired_reserve(PAGE_SIZE)) return 0;
     struct hvf_ept_node *n = (struct hvf_ept_node *)_MALLOC(sz, M_TEMP, M_WAITOK | M_ZERO);
-    if (!n) return 0;
-    if (hvf_page_alloc(&n->pg)) { _FREE(n, M_TEMP); return 0; }
+    if (!n) { hvf_wired_release(PAGE_SIZE); return 0; }
+    if (hvf_page_alloc(&n->pg)) { _FREE(n, M_TEMP); hvf_wired_release(PAGE_SIZE); return 0; }
     ept->ntables++;
     return n;
 }
@@ -33,6 +36,7 @@ static void node_free(struct hvf_ept_node *n, int level) {
     if (level > 1)
         for (int i = 0; i < 512; i++) node_free(n->child[i], level - 1);
     hvf_page_free(&n->pg);
+    hvf_wired_release(PAGE_SIZE);
     _FREE(n, M_TEMP);
 }
 
