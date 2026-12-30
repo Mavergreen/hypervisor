@@ -1,1 +1,1 @@
-Drop the -Wregister pragma from hvf_mem.cpp (shipyard build-kext.sh now passes -std=gnu++11) and add a Mavergreen/mavericks-vm@v1 install/verify/uninstall job to release.yml.
+Drop the -Wregister pragma from hvf_mem.cpp (shipyard build-kext.sh now passes -std=gnu++11) and add a Mavericks VM install/verify/uninstall job to release.yml.
