@@ -148,7 +148,7 @@ struct hvf_vcpu {
     uint32_t        synth, synth_idt, synth_err, synth_len;
     uint64_t        prev_vmcs;
     uint64_t        last_eptp, last_ept_gen;
-    int             last_apic, tlb_flush;
+    int             last_apic, tlb_flush, vmcs_inited;
     uint64_t        irqoff_from, irqoff_to;     /* set by vmcs_enter and vmcs_leave */
 };
 

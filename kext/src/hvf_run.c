@@ -326,26 +326,33 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     }
 
     bad |= hvf_tsc_sync(v);
-    bad |= hvf_ctl_apply_all();
-    /* Same rules as hvf_vmx_vmcs_write, for fields never written. */
-    bad |= vmx_vmread(VMCS_ACTIVITY, &activity);
-    bad |= activity > 1;
-    bad |= vmx_vmread(VMCS_EXC_BITMAP, &excbm);
-    bad |= vmx_vmwrite(VMCS_EXC_BITMAP, excbm | EXC_BITMAP_FORCED);
-    bad |= vmx_vmread(VMCS_CR0_MASK, &cr0mask);
-    bad |= vmx_vmwrite(VMCS_CR0_MASK, cr0mask | CR0_NW_CD);
-    bad |= vmx_vmread(VMCS_GUEST_CR0, &cr0);
-    bad |= vmx_vmwrite(VMCS_GUEST_CR0, cr0 & ~CR0_NW_CD);
-    bad |= vmx_vmwrite(VMCS_MSR_BITMAP, v->msr_bitmap.pa);
-    /* The field exists only where the TPR shadow does; without the shadow
-       nothing reads it. */
-    (void)vmx_vmwrite(VMCS_VAPIC_PAGE, v->vapic.pa);
-    bad |= vmx_vmwrite(0x201a, eptp);       /* EPT pointer */
-    bad |= vmx_vmwrite(0x2800, ~0ull);      /* VMCS link pointer: none */
-    bad |= vmx_vmwrite(0x400a, 0);          /* CR3-target count */
-    bad |= vmx_vmwrite(0x400e, 0);          /* exit MSR-store count */
-    bad |= vmx_vmwrite(0x4010, 0);          /* exit MSR-load count */
-    bad |= vmx_vmwrite(0x4014, 0);          /* entry MSR-load count */
+    /* spec: HYPERVISOR.md -- constant VMCS fields survive VMCLEAR/VMPTRLD, and
+       hvf_vmx_vmcs_write enforces all kext-owned/forced bits on client writes. */
+    if (!v->vmcs_inited) {
+        bad |= hvf_ctl_apply_all();
+        /* Same rules as hvf_vmx_vmcs_write, for fields never written. */
+        bad |= vmx_vmread(VMCS_ACTIVITY, &activity);
+        bad |= activity > 1;
+        bad |= vmx_vmread(VMCS_EXC_BITMAP, &excbm);
+        bad |= vmx_vmwrite(VMCS_EXC_BITMAP, excbm | EXC_BITMAP_FORCED);
+        bad |= vmx_vmread(VMCS_CR0_MASK, &cr0mask);
+        bad |= vmx_vmwrite(VMCS_CR0_MASK, cr0mask | CR0_NW_CD);
+        bad |= vmx_vmread(VMCS_GUEST_CR0, &cr0);
+        bad |= vmx_vmwrite(VMCS_GUEST_CR0, cr0 & ~CR0_NW_CD);
+        bad |= vmx_vmwrite(VMCS_MSR_BITMAP, v->msr_bitmap.pa);
+        /* The field exists only where the TPR shadow does; without the shadow
+           nothing reads it. */
+        (void)vmx_vmwrite(VMCS_VAPIC_PAGE, v->vapic.pa);
+        bad |= vmx_vmwrite(0x201a, eptp);       /* EPT pointer */
+        bad |= vmx_vmwrite(0x2800, ~0ull);      /* VMCS link pointer: none */
+        bad |= vmx_vmwrite(0x400a, 0);          /* CR3-target count */
+        bad |= vmx_vmwrite(0x400e, 0);          /* exit MSR-store count */
+        bad |= vmx_vmwrite(0x4010, 0);          /* exit MSR-load count */
+        bad |= vmx_vmwrite(0x4014, 0);          /* entry MSR-load count */
+        if (!bad) v->vmcs_inited = 1;
+    } else if (v->last_eptp != eptp) {
+        bad |= vmx_vmwrite(0x201a, eptp);       /* EPT pointer */
+    }
     bad |= host_state_write();
     /* spec: HYPERVISOR.md -- skip INVEPT when EPTP, EPT generation, and
        logical CPU match the last invalidation on this vcpu. */
