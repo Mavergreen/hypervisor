@@ -1,1 +1,1 @@
-Drop the -Wregister pragma from hvf_mem.cpp (shipyard build-kext.sh now passes -std=gnu++11) and add a Mavericks VM install/verify/uninstall job to release.yml.
+Build the kernel extension with C++11 directly and verify package installation on Mac OS X 10.9.5 in release checks.
