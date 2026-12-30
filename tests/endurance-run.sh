@@ -113,7 +113,7 @@ memory after
 # spec: HYPERVISOR.md -- From the system's log, since dmesg keeps only the last 16 KB. No load line
 #   means that the log does not reach back to the start.
 sudo syslog -k Sender kernel -k Message S 'hvf:' -k Time ge $began |
-    awk '/hvf: loaded/ { s = ""; seen = 1; next } /hvf:/ && !/unloaded/ { s = s $0 "\n" }
+    awk '/hvf: (loaded|HVFService started)/ { s = ""; seen = 1; next } /hvf:/ && !/(unloaded|HVFService started|HVFService stopped)/ { s = s $0 "\n" }
         END { if (!seen) print "hvf: no load line in the log"; printf "%s", s }' > $L/hvf.log
 cp /private/var/tmp/hvf-alpine-run/console $L/console
 say "ended, status $rc"

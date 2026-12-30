@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 . tools/wired.sh
 # spec: HYPERVISOR.md -- The kernel log outlives a run, so only lines since the last load count.
 no_warnings() {
-    warn=$(tools/on.sh "sudo dmesg | awk '/hvf: loaded/ { s = \"\"; next } /hvf:/ && !/loaded/ { s = s \$0 \"\\n\" } END { printf \"%s\", s }'" 2>/dev/null)
+    warn=$(tools/on.sh "sudo dmesg | awk '/hvf: (loaded|HVFService started)/ { s = \"\"; next } /hvf:/ && !/(loaded|HVFService started|HVFService stopped)/ { s = s \$0 \"\\n\" } END { printf \"%s\", s }'" 2>/dev/null)
     [ -z "$warn" ] || { echo "suite: kext warnings:"; echo "$warn"; exit 1; }
 }
 out=$(tools/guesttest.sh test HVF_VMX_IMPL=real 2>&1) || true
@@ -21,11 +21,13 @@ no_warnings
 wired_settle 2>/dev/null || exit 1
 wired="vm_stat | awk '/Pages wired down/ { sub(/\\./, \"\", \$4); print \$4 }'"
 for try in 1 2 3; do
-    w=$(tools/on.sh "cd ~/hvf && $wired && sudo ./probe/hvf_probe >/dev/null; sleep 1; $wired" 2>/dev/null | tr '\n' ' ')
+    w=$(tools/on.sh "cd ~/hvf && $wired && ./probe/hvf_probe >/dev/null; sleep 1; $wired" 2>/dev/null | tr '\n' ' ')
     set -- $w
     rc=0; wired_check "${1:-}" "${2:-}" 100 $try || rc=$?
     case $rc in 0) break ;; 1) ;; *) echo "suite: guest memory left wired"; exit 1 ;; esac
 done
+wb=$(tools/on.sh 'sysctl -n kern.hvf.wired_bytes' 2>/dev/null)
+[ "$wb" = 0 ] || { echo "suite: kern.hvf.wired_bytes=$wb after probe"; exit 1; }
 only=$(tools/on.sh 'cd ~/hvf && sh tests/probe-only.sh' 2>/dev/null) || { echo "$only"; echo "suite: probe-only failed"; exit 1; }
 no_warnings
 tools/on.sh 'cd ~/hvf && sh tests/count-unload.sh' 2>/dev/null | grep -q '^PASS' || { echo "suite: count-unload failed"; exit 1; }

@@ -80,6 +80,10 @@ void t_long(void);
 void t_fpu(void);
 void t_irq(void);
 void t_count(void);
+void t_smp(void);
+void t_multivm(void);
+void t_wiredcap(void);
+int  multivm_worker(const char *mode);
 int  fresh_dump(void);           /* create, dump the VMCS, destroy; never enters */
 int  risky(const char *step);    /* values real CPUs may refuse; 2 = no such step */
 int  spin_forever(void);

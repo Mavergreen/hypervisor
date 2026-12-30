@@ -66,7 +66,7 @@ warnings)
     printf '%s\n' "$messages" |
         awk -v f=$M/$2.expected 'BEGIN { while ((getline l < f) > 0) { split(l, a, " "); n++; from[n] = a[1]; to[n] = a[2] } }
             { t = $1; sub(/^[^ ]* /, "") }
-            /hvf: loaded/ || /hvf: unloaded/ { next }
+            /hvf: loaded/ || /hvf: unloaded/ || /hvf: HVFService started/ || /hvf: HVFService stopped/ { next }
             /^hvf: VMLAUNCH failed, VM-instruction error 7$/ {
                 for (i = 1; i <= n; i++) if (t >= from[i] && t <= to[i]) next
             }
@@ -83,7 +83,7 @@ rc=$?
 cd $HOME/hvf || exit 1
 . tools/wired.sh
 exec > $R/$r.out 2>&1
-P="sudo -n ./probe/hvf_probe" K=/tmp/hvf-load/hvf.kext work= loads=
+P="./probe/hvf_probe" K=/tmp/hvf-load/hvf.kext work= loads=
 if virtual; then soak=300 long=${METAL_LONG:-20}; else soak=10000 long=${METAL_LONG:-240}; fi
 
 # spec: HYPERVISOR.md -- To the platter: a reset must not take the name of the step with it.
@@ -170,7 +170,8 @@ case $r in
     step "a new VMCS, never entered" $P --fresh-dump ;;
 2)
     step "load" load
-    for t in skeleton prot32 regs long fpu irq kick mem count; do step "probe $t" probe --only $t; done ;;
+    for t in skeleton prot32 regs long fpu irq kick mem count smp multivm wiredcap; do step "probe $t" probe --only $t; done
+    step "wired_bytes zero" sh -c '[ "$(sysctl -n kern.hvf.wired_bytes)" = 0 ]' ;;
 3a)
     step "load" load
     for t in star dr; do step "the guest stores a doubtful $t" $P --risky $t-guest; done ;;

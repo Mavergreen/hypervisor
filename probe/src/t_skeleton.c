@@ -1,7 +1,5 @@
 #include "harness.h"
 #include <sched.h>
-#include <fcntl.h>
-#include <unistd.h>
 #include <sys/mman.h>
 
 GUEST(skeleton);
@@ -67,15 +65,6 @@ void t_skeleton(int dump) {
               && OK(hv_vmx_vcpu_read_vmcs(vcpu, 0x2806, &v)) && (v & 1),
               "guest EFER.SCE can be set");
         hv_vmx_vcpu_write_vmcs(vcpu, 0x2806, 0);
-        /* Limits our kext sets to protect its host. Apple's may differ. */
-        int fd2 = open("/dev/hvf", O_RDWR);
-        CHECK(fd2 < 0, "second open of /dev/hvf is refused");
-        if (fd2 >= 0) close(fd2);
-        int st = 0;
-        pid_t pid = fork();
-        if (pid == 0) { execl(probe_path, probe_path, "--expect-busy", (char *)NULL); _exit(9); }
-        CHECK(pid > 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
-              "a second process gets HV_BUSY");
         /* In activity state 3 (wait-for-SIPI) nothing can interrupt the guest. */
         CHECK(!OK(hv_vmx_vcpu_write_vmcs(vcpu, 0x4826, 3)), "activity state 3 is refused");
         /* Unintercepted #DB (1) or #AC (17) can loop in the CPU forever;

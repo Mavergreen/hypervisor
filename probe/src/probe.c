@@ -35,6 +35,7 @@ static void skeleton(void) { t_skeleton(0); }
 static const struct { const char *name; void (*run)(void); } tests[] = {
     { "skeleton", skeleton }, { "prot32", t_prot32 }, { "regs", t_regs }, { "long", t_long },
     { "fpu", t_fpu }, { "irq", t_irq }, { "kick", t_kick }, { "mem", t_mem }, { "count", t_count },
+    { "smp", t_smp }, { "multivm", t_multivm }, { "wiredcap", t_wiredcap },
 };
 #define NTESTS (sizeof tests / sizeof tests[0])
 
@@ -56,8 +57,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         const char *arg = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(argv[i], "--rawcaps")) return rawcaps();
-        /* For t_skeleton: another process has the device open. */
-        else if (!strcmp(argv[i], "--expect-busy")) return hv_vm_create(HV_VM_DEFAULT) == HV_BUSY ? 0 : 1;
+        /* For t_multivm: child process running an independent 2-vCPU VM. */
+        else if (!strcmp(argv[i], "--multivm-worker") && arg) return multivm_worker(arg);
         else if (!strcmp(argv[i], "--bad-entries") && arg) return bad_entries(strtol(arg, NULL, 10));
         else if (!strcmp(argv[i], "--kick-latency") && arg) return kick_latency(atoi(arg));
         else if (!strcmp(argv[i], "--fresh-dump")) return fresh_dump();
@@ -93,6 +94,11 @@ int main(int argc, char **argv) {
         t_fpu();
         t_irq();
         t_count();
+        if (n <= 100 || done % 10 == 0) {
+            t_smp();
+            t_multivm();
+            t_wiredcap();
+        }
     }
     if (failures) printf("\n%d FAILURE(S) in iteration %ld of %ld\n", failures, done, n);
     else if (n > 1) printf("\nALL PASS (%ld iterations%s)\n", n, n > 100 && only < 0 ? ", memory test on every tenth" : "");

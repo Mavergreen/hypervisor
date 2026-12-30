@@ -95,7 +95,7 @@ static hv_return_t ensure_open(void) {
         kr = HVF_OPEN_SERVICE(&conn);
     }
     if (kr == kIOReturnSuccess && conn != IO_OBJECT_NULL) {
-        __sync_lock_test_and_set(&g_conn, conn);
+        __atomic_store_n(&g_conn, conn, __ATOMIC_RELEASE);
         pthread_mutex_unlock(&g_open_mu);
         return HV_SUCCESS;
     }
@@ -106,7 +106,7 @@ static hv_return_t ensure_open(void) {
 static hv_return_t do_call(uint32_t sel,
                            const void *in, size_t in_sz,
                            void *out, size_t out_sz) {
-    io_connect_t conn = __sync_fetch_and_add(&g_conn, 0);
+    io_connect_t conn = __atomic_load_n(&g_conn, __ATOMIC_ACQUIRE);
     if (conn == IO_OBJECT_NULL)
         return HV_ERROR;
     size_t out_cnt = out_sz;
@@ -130,7 +130,7 @@ hv_return_t hv_vm_destroy(void) {
         return HV_SUCCESS;
     }
     kern_return_t kr = HVF_CALL_METHOD(conn, HVF_SEL_VM_DESTROY, NULL, 0, NULL, NULL);
-    __sync_lock_test_and_set(&g_conn, IO_OBJECT_NULL);
+    __atomic_store_n(&g_conn, IO_OBJECT_NULL, __ATOMIC_RELEASE);
     HVF_CLOSE_SERVICE(conn);
     pthread_mutex_unlock(&g_open_mu);
     return ioreturn_to_hv(kr);
@@ -258,7 +258,7 @@ hv_return_t hv_vcpu_invalidate_tlb(hv_vcpuid_t vcpu) {
 /* Nothing is cached on this side: every write goes straight to the kext. */
 hv_return_t hv_vcpu_flush(hv_vcpuid_t vcpu) {
     (void)vcpu;
-    return __sync_fetch_and_add(&g_conn, 0) != IO_OBJECT_NULL ? HV_SUCCESS : HV_ERROR;
+    return __atomic_load_n(&g_conn, __ATOMIC_ACQUIRE) != IO_OBJECT_NULL ? HV_SUCCESS : HV_ERROR;
 }
 
 hv_return_t hv_vcpu_get_exec_time(hv_vcpuid_t vcpu, uint64_t *time) {
