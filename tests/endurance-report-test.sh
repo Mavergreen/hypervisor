@@ -37,7 +37,8 @@ good; expect "a good run" ""
 good; echo '9 compile 0 RESULT compile ab' >> "$W/d/results.log"; expect "a wrong result" results
 good; echo '9 net-out 1 RESULT net-out bb' >> "$W/d/results.log"; expect "a failed command" results
 good; echo '9 net-out 142 ' >> "$W/d/results.log"; expect "a hung command" results
-good; sed -i '' '/compile/d' "$W/d/results.log"; expect "no compile finished" compile
+sedi() { sed "$1" "$2" > "$2.new" && mv "$2.new" "$2"; }
+good; sedi '/compile/d' "$W/d/results.log"; expect "no compile finished" compile
 good; echo 'hvf: host CR0 was 1' > "$W/d/hvf.log"; expect "a kext warning" kext-log
 for l in 'watchdog: BUG: soft lockup - CPU#0 stuck' 'rcu: INFO: rcu_preempt self-detected stall on CPU' \
     'clocksource: timekeeping watchdog: Marking clocksource tsc-early as unstable because' \
@@ -47,7 +48,7 @@ for l in 'watchdog: BUG: soft lockup - CPU#0 stuck' 'rcu: INFO: rcu_preempt self
 done
 good; echo "14405.1 19000.1 19000.3 18050.1 18050.3" > "$W/d/sample-5.clock"; expect "a slow guest clock" clock
 good; echo "19006.5 19000.1 19000.3 18045.1 18045.3" > "$W/d/sample-5.clock"; expect "a stepped dev guest clock" clock
-good; for i in 1 2 3 4 5; do sed -i '' 's/\.5 /. /' "$W/d/sample-$i.clock"; done; expect "a guest clock in whole seconds" clock
+good; for i in 1 2 3 4 5; do sedi 's/\.5 /. /' "$W/d/sample-$i.clock"; done; expect "a guest clock in whole seconds" clock
 good; for i in 1 2 3 4 5; do printf 'kalloc.16 500\nkalloc.64 %s\nvm.pages 900\n' $((100 + i)) > "$W/d/sample-$i.zones"; done; expect "a leaking zone" zones
 good; for i in 1 2 3 4 5; do printf 'kalloc.16 500\nvm.pages %s\n' $((900 + i)) > "$W/d/sample-$i.zones"; done; expect "vm.pages growing" zones
 good; echo 65201 > "$W/d/wired.after"; expect "wired memory left" wired
@@ -64,8 +65,8 @@ if echo "$out" | grep -q '^INFO: page_tables:'; then
 fi
 good; echo 64000 > "$W/d/wired.after"; expect "less wired than before" ""
 good; printf '14340 fail\n14400 fail\n' >> "$W/d/probe.log"; expect "two probes failed in a row" probe
-good; sed -i '' '100,101d' "$W/d/probe.log"; expect "three minutes without a probe" probe
-good; sed -i '' '100,$d' "$W/d/probe.log"; expect "probes that stopped early" probe
+good; sedi '100,101d' "$W/d/probe.log"; expect "three minutes without a probe" probe
+good; sedi '100,$d' "$W/d/probe.log"; expect "probes that stopped early" probe
 good; : > "$W/d/sample-3.clock"; expect "a clock sample that failed" clock
 good; echo " 10800.1 10800.3 10850.1 10850.3" > "$W/d/sample-3.clock"; expect "a clock sample without the guest's" clock
 good; rm "$W"/d/sample-[45].*; expect "samples that stopped early" clock
