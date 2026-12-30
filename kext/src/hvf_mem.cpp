@@ -1,7 +1,3 @@
-#if defined(__clang__) && __clang_major__ >= 19
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-register"
-#endif
 #include <IOKit/IOLib.h>
 #include <IOKit/IORegistryEntry.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -9,9 +5,6 @@
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOMessage.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
-#if defined(__clang__) && __clang_major__ >= 19
-#pragma clang diagnostic pop
-#endif
 #include "hvf_mem.h"
 
 int hvf_page_alloc(struct hvf_page *pg) {
