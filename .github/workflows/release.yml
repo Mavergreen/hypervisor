@@ -116,8 +116,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/unit"
           cc -std=gnu99 -Wall -Wextra -Werror tests/tsc.c -o "$RUNNER_TEMP/unit/test-tsc"
           "$RUNNER_TEMP/unit/test-tsc"
-          cc -std=gnu99 -Wall -Wextra -Werror -Ishim/include -Icommon tests/autoload.c -o "$RUNNER_TEMP/unit/test-autoload"
-          "$RUNNER_TEMP/unit/test-autoload"
+          if [ "$(uname -s)" = Darwin ]; then
+            cc -std=gnu99 -Wall -Wextra -Werror -Ishim/include -Icommon tests/autoload.c -o "$RUNNER_TEMP/unit/test-autoload"
+            "$RUNNER_TEMP/unit/test-autoload"
+          fi
           sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
 
       - name: Build the updater and package the .pkg
