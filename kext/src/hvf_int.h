@@ -42,6 +42,7 @@
 #define DR6_WRITABLE 0xe00full
 #define DR6_FIXED1   0xffff0ff0ull
 #define HVF_NGPR   (REG_R15 + 1)
+#define HVF_MAX_CPU 64
 
 #define VMCS_PIN_CTLS      0x4000
 #define VMCS_PROC_CTLS     0x4002
@@ -149,7 +150,8 @@ struct hvf_vcpu {
     uint64_t        prev_vmcs;
     uint64_t        last_eptp, last_ept_gen;
     int             last_apic, tlb_flush, vmcs_inited;
-    int             loaded_cpu, launched, vmcs_keep;
+    volatile int    loaded_cpu;
+    int             launched, vmcs_keep;
     uint64_t        irqoff_from, irqoff_to;     /* set by vmcs_enter and vmcs_leave */
 };
 

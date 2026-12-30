@@ -11,38 +11,55 @@ extern int cpu_number(void);
 extern void mp_rendezvous_no_intrs(void (*action_func)(void *), void *arg);
 
 static volatile int g_vmcs_sleeping = 0;
+/* Per-CPU VMCS ownership: accessed ONLY with interrupts disabled on cpu_number(). */
+static struct hvf_vcpu *g_cpu_vmcs[HVF_MAX_CPU];
 
 void hvf_vmx_set_sleeping(int sleeping) {
     g_vmcs_sleeping = sleeping ? 1 : 0;
 }
 
 struct hvf_vmclear_req {
-    uint64_t     pa;
-    int          target_cpu;
-    volatile int ran;
-    volatile int fail;
+    struct hvf_vcpu *v;
+    uint64_t         pa;
+    int              target_cpu;
+    volatile int     ran;
+    volatile int     fail;
 };
 static void vmclear_ipi_cb(void *arg) {
     struct hvf_vmclear_req *req = (struct hvf_vmclear_req *)arg;
-    if (cpu_number() != req->target_cpu) return;
-    req->fail = vmx_vmclear(req->pa);
+    int cpu = cpu_number();
+    if (cpu != req->target_cpu) return;
     req->ran = 1;
+    if (cpu >= 0 && cpu < HVF_MAX_CPU && g_cpu_vmcs[cpu] == req->v) {
+        req->fail = vmx_vmclear(req->pa);
+        g_cpu_vmcs[cpu] = NULL;
+    }
 }
 
 void hvf_vmcs_clear(struct hvf_vcpu *v) {
     boolean_t intr;
-    int target, fail;
+    int cpu, target, fail;
     if (!v || !v->vmcs.pa) return;
     intr = ml_set_interrupts_enabled(FALSE);
+    cpu = cpu_number();
     target = v->loaded_cpu;
     if (target < 0) {
         (void)ml_set_interrupts_enabled(intr);
         return;
     }
-    if (target == cpu_number()) {
-        fail = vmx_vmclear(v->vmcs.pa);
-        v->loaded_cpu = -1;
+    if (target == cpu) {
+        fail = 0;
+        if (cpu >= 0 && cpu < HVF_MAX_CPU) {
+            if (g_cpu_vmcs[cpu] == v) {
+                fail = vmx_vmclear(v->vmcs.pa);
+                g_cpu_vmcs[cpu] = NULL;
+            }
+        } else {
+            fail = vmx_vmclear(v->vmcs.pa);
+        }
         v->launched = 0;
+        __asm__ __volatile__("" ::: "memory");
+        v->loaded_cpu = -1;
         (void)ml_set_interrupts_enabled(intr);
         if (fail) printf("hvf: local vmclear failed on cpu %d\n", target);
         return;
@@ -50,6 +67,7 @@ void hvf_vmcs_clear(struct hvf_vcpu *v) {
     (void)ml_set_interrupts_enabled(intr);
     {
         struct hvf_vmclear_req req;
+        req.v = v;
         req.pa = v->vmcs.pa;
         req.target_cpu = target;
         req.ran = 0;
@@ -59,8 +77,9 @@ void hvf_vmcs_clear(struct hvf_vcpu *v) {
             printf("hvf: remote vmclear target=%d ran=%d fail=%d\n",
                    target, req.ran, req.fail);
     }
-    v->loaded_cpu = -1;
     v->launched = 0;
+    __asm__ __volatile__("" ::: "memory");
+    v->loaded_cpu = -1;
 }
 
 void hvf_vmcs_clear_all(struct hvf_vm *vm) {
@@ -74,7 +93,8 @@ void hvf_vmx_vm_clear_all(struct hvf_vm *vm) {
 }
 
 int hvf_vmcs_enter(struct hvf_vcpu *v) {
-    int cpu;
+    int cpu, cpu_ok, keep;
+    uint64_t prev;
     for (;;) {
         v->saved_intr = ml_set_interrupts_enabled(FALSE);
         cpu = cpu_number();
@@ -86,42 +106,106 @@ int hvf_vmcs_enter(struct hvf_vcpu *v) {
         break;
     }
     v->irqoff_from = mach_absolute_time();
-    v->prev_vmcs = vmx_vmptrst();
-    if (v->prev_vmcs == v->vmcs.pa) {
+    cpu_ok = (cpu >= 0 && cpu < HVF_MAX_CPU);
+    keep = (cpu_ok && !g_vmcs_sleeping) ? 1 : 0;
+    prev = vmx_vmptrst();
+    v->prev_vmcs = ~0ull;
+
+    if (prev == v->vmcs.pa) {
         if (!v->launched) {
             /* Current VMCS could still be launched if a prior clear missed. */
             if (vmx_vmclear(v->vmcs.pa) || vmx_vmptrld(v->vmcs.pa)) {
+                if (cpu_ok && g_cpu_vmcs[cpu] == v) g_cpu_vmcs[cpu] = NULL;
+                v->launched = 0;
+                __asm__ __volatile__("" ::: "memory");
+                v->loaded_cpu = -1;
                 (void)ml_set_interrupts_enabled(v->saved_intr);
                 return 1;
             }
         }
+        if (cpu_ok) g_cpu_vmcs[cpu] = v;
         v->loaded_cpu = cpu;
-        v->vmcs_keep = g_vmcs_sleeping ? 0 : 1;
+        v->vmcs_keep = keep;
         return 0;
     }
+
+    if (prev != ~0ull && cpu_ok && g_cpu_vmcs[cpu] && g_cpu_vmcs[cpu]->vmcs.pa == prev) {
+        /* Same-kext eviction: another of our vCPUs owns this CPU's VMCS.
+           Interrupts are off on cpu, so hvf_vmcs_clear(other) cannot finish
+           until we re-enable interrupts; other is guaranteed alive here. */
+        struct hvf_vcpu *other = g_cpu_vmcs[cpu];
+        if (vmx_vmclear(prev)) {
+            (void)ml_set_interrupts_enabled(v->saved_intr);
+            return 1;
+        }
+        g_cpu_vmcs[cpu] = NULL;
+        other->launched = 0;
+        __asm__ __volatile__("" ::: "memory");
+        other->loaded_cpu = -1;
+        if (vmx_vmptrld(v->vmcs.pa)) {
+            (void)ml_set_interrupts_enabled(v->saved_intr);
+            return 1;
+        }
+        g_cpu_vmcs[cpu] = v;
+        v->loaded_cpu = cpu;
+        v->launched = 0;
+        v->vmcs_keep = keep;
+        return 0;
+    }
+
+    if (prev != ~0ull) {
+        /* Foreign hypervisor (e.g. VMware Fusion) owns prev: save and restore on leave. */
+        if (cpu_ok && g_cpu_vmcs[cpu] == v) {
+            (void)vmx_vmclear(v->vmcs.pa);
+            g_cpu_vmcs[cpu] = NULL;
+            v->launched = 0;
+            __asm__ __volatile__("" ::: "memory");
+            v->loaded_cpu = -1;
+        }
+        if (vmx_vmptrld(v->vmcs.pa)) {
+            (void)vmx_vmptrld(prev);
+            (void)ml_set_interrupts_enabled(v->saved_intr);
+            return 1;
+        }
+        v->prev_vmcs = prev;
+        v->loaded_cpu = cpu;
+        v->launched = 0;
+        v->vmcs_keep = 0;
+        hvf_count_vmcs_fallback();
+        return 0;
+    }
+
+    /* Empty CPU (prev == ~0ull). If a prior owner was left active-not-current
+       (e.g. foreign hypervisor loaded and cleared its own VMCS), flush it first. */
+    if (cpu_ok && g_cpu_vmcs[cpu]) {
+        struct hvf_vcpu *other = g_cpu_vmcs[cpu];
+        (void)vmx_vmclear(other->vmcs.pa);
+        g_cpu_vmcs[cpu] = NULL;
+        other->launched = 0;
+        __asm__ __volatile__("" ::: "memory");
+        other->loaded_cpu = -1;
+    }
     if (vmx_vmptrld(v->vmcs.pa)) {
-        if (v->prev_vmcs != ~0ull) (void)vmx_vmptrld(v->prev_vmcs);
         (void)ml_set_interrupts_enabled(v->saved_intr);
         return 1;
     }
+    if (cpu_ok) g_cpu_vmcs[cpu] = v;
     v->loaded_cpu = cpu;
-    /* Re-loading a VMCS puts it in clear state if something cleared it behind us. */
     v->launched = 0;
-    if (v->prev_vmcs == ~0ull) {
-        v->vmcs_keep = g_vmcs_sleeping ? 0 : 1;
-    } else {
-        /* Another hypervisor's VMCS was current on this CPU: restore it on leave. */
-        v->vmcs_keep = 0;
-        hvf_count_vmcs_fallback();
-    }
+    v->vmcs_keep = keep;
     return 0;
 }
 void hvf_vmcs_leave(struct hvf_vcpu *v) {
     if (!v->vmcs_keep) {
+        int cpu = cpu_number();
         (void)vmx_vmclear(v->vmcs.pa);
-        v->loaded_cpu = -1;
+        if (cpu >= 0 && cpu < HVF_MAX_CPU && g_cpu_vmcs[cpu] == v)
+            g_cpu_vmcs[cpu] = NULL;
         v->launched = 0;
-        if (v->prev_vmcs != ~0ull) (void)vmx_vmptrld(v->prev_vmcs);
+        __asm__ __volatile__("" ::: "memory");
+        v->loaded_cpu = -1;
+        if (v->prev_vmcs != ~0ull && v->prev_vmcs != v->vmcs.pa)
+            (void)vmx_vmptrld(v->prev_vmcs);
     }
     v->irqoff_to = mach_absolute_time();
     (void)ml_set_interrupts_enabled(v->saved_intr);
@@ -444,11 +528,11 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         (void)vmx_vmwrite(VMCS_GUEST_EFER, 0);
         fail = vmx_vmwrite(VMCS_TSC_OFFSET, 0) || hvf_tsc_sync(v);
         hvf_vmcs_leave(v);
-        if (fail) { hvf_page_free(&v->vmcs); return 1; }
-        if (hvf_msr_init(v)) { hvf_page_free(&v->vmcs); return 1; }
-        if (hvf_fpu_init(v)) { hvf_msr_fini(v); hvf_page_free(&v->vmcs); return 1; }
+        if (fail) { hvf_vmcs_clear(v); hvf_page_free(&v->vmcs); return 1; }
+        if (hvf_msr_init(v)) { hvf_vmcs_clear(v); hvf_page_free(&v->vmcs); return 1; }
+        if (hvf_fpu_init(v)) { hvf_msr_fini(v); hvf_vmcs_clear(v); hvf_page_free(&v->vmcs); return 1; }
         if (hvf_page_alloc(&v->vapic)) {
-            hvf_fpu_fini(v); hvf_msr_fini(v); hvf_page_free(&v->vmcs);
+            hvf_fpu_fini(v); hvf_msr_fini(v); hvf_vmcs_clear(v); hvf_page_free(&v->vmcs);
             return 1;
         }
         v->used = 1;
