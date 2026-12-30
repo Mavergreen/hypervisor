@@ -901,6 +901,42 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     (`R 1322 W 0 up 161 oops 0`); wired pages 430,687 to 429,989 (`7a`)
     and 496,766 to 496,940 (`7b`).
   - Restored with `tools/metal-prep.sh magical-mattress off`.
+- **Speed improvements and metal check 2, 2026-12-30** (branch `hvf-speed`,
+  `0e26959`..`cbce57a`). Three changes: skip redundant `INVEPT` when
+  `(last_eptp, last_ept_gen, last_apic, tlb_flush)` are unchanged (`0e26959`);
+  skip constant VMCS writes after first init (`f1f0137`); keep the VMCS
+  current and launched across ioctls using `VMRESUME` with cross-CPU
+  `mp_rendezvous_no_intrs` `VMCLEAR`, `registerSleepWakeInterest` sleep
+  clearing (`hvf_vmx_set_sleeping`), and Fusion fallback (`28e761a`,
+  `a928983`, `cbce57a`).
+  - `probe --only count` (200 ms spin, `MacBookPro10,1`, 10.9.5):
+    baseline `20261230.2` 7.55 µs/entry (22 entries, 0.166 ms, max 0.386 ms);
+    `0e26959` 7.36 µs/entry (22 entries, 0.162 ms, max 0.027 ms);
+    `f1f0137` 4.70 µs/entry (23 entries, 0.108 ms, max 0.015 ms);
+    `a928983` 4.61 µs/entry (23 entries, 0.106 ms, max 0.018 ms).
+  - `probe --kick-latency 1000` (`a928983`): no signal median 0.022 / p99
+    0.031 / worst 0.037 ms; signal after 0.014 / 0.027 / 0.055 ms; signal
+    before 0.027 / 0.044 / 0.089 ms (0/1000 over 1 ms). `kern.hvf.entries`
+    5,003, `resumes` 4,947 (98.9%), `vmcs_fallbacks` 0, `irqoff_total_ns`
+    26,549,955 (5.31 µs/entry), `irqoff_max_ns` 26,847, `irqoff_hist`
+    `5003 0 0 0`.
+  - Rungs `1`, `2`, `3a`, `3b`, `4`, `5`, `6a`, `6b` passed on `a928983`
+    (wired deltas: +3, +8, 0, -2, -285, +14, -32, -221; `6b` compile
+    17–18 s, installer 89 s).
+  - Initial `7c` on `a928983` caught `VMLAUNCH failed, VM-instruction error 4`
+    during idle Alpine sleep entry. Fixed in `cbce57a` by disabling
+    `vmcs_keep` between `kIOMessageSystemWillSleep` and
+    `kIOMessageSystemHasPoweredOn` and re-clearing/reloading if a current
+    VMCS has `launched == 0`.
+  - Direct `7c`, `7a`, and `7b` passed on `cbce57a` with zero `hvf:`
+    warnings or `vmclear` errors in syslog: `7c` resumed idle Alpine (disk
+    hashes matched) and spinning vCPU (118,656 to 120,876 entries in 2 s;
+    wired 441,208 to 441,394); `7a` wired 441,835 to 441,280; `7b` beside
+    a busy Fusion VM (`R 922 W 0 up 114 oops 0`), wired 506,379 to 505,954;
+    subsequent `probe 20` beside Fusion showed 2,717/3,026 resumes and 0
+    fallbacks. Fusion VM and services stopped afterward.
+  - Still open: 4-hour `6c` endurance on `cbce57a`, and `MacPro6,1` metal
+    check (deferred until that machine is free).
 - **OPEN after metal check 1 on the laptop.**
   - Everything above on the MacPro6,1: 12 threads, most of them idle. Put off
     until just before the first release (maintainer, 2026-12-27).

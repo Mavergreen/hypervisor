@@ -1,0 +1,1 @@
+Skip redundant INVEPT and constant VMCS writes, and keep the VMCS current and launched across ioctls using VMRESUME with sleep/wake clearing and Fusion coexistence fallback.
