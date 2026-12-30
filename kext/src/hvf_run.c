@@ -347,9 +347,23 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     bad |= vmx_vmwrite(0x4010, 0);          /* exit MSR-load count */
     bad |= vmx_vmwrite(0x4014, 0);          /* entry MSR-load count */
     bad |= host_state_write();
-    /* The paging-structure pages may have belonged to an earlier VM with the
-       same PML4 address, so cached guest-physical mappings cannot be trusted. */
-    bad |= vmx_invept(invept_type, eptp);
+    /* spec: HYPERVISOR.md -- skip INVEPT when EPTP, EPT generation, and
+       logical CPU match the last invalidation on this vcpu. */
+    {
+        uint32_t ca = 1, cb, cc = 0, cd;
+        int apic;
+        __asm__ __volatile__("cpuid" : "+a"(ca), "=b"(cb), "+c"(cc), "=d"(cd));
+        apic = (int)(cb >> 24);
+        if (v->tlb_flush || v->last_apic != apic || v->last_eptp != eptp || v->last_ept_gen != vm->ept.gen) {
+            bad |= vmx_invept(invept_type, eptp);
+            if (!bad) {
+                v->last_eptp = eptp;
+                v->last_ept_gen = vm->ept.gen;
+                v->last_apic = apic;
+                v->tlb_flush = 0;
+            }
+        }
+    }
     if (bad) {
         hvf_vmcs_leave(v);
         if (log_now()) printf("hvf: entry setup failed\n");

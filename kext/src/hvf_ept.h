@@ -13,6 +13,7 @@ struct hvf_ept_node;
 struct hvf_ept {
     struct hvf_ept_node *root;      /* the PML4 */
     unsigned long        ntables;
+    uint64_t             gen;
 };
 
 int      hvf_ept_init(struct hvf_ept *ept);

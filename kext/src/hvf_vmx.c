@@ -278,6 +278,8 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         memset(v, 0, sizeof(*v));
         hvf_kick_reset(i);          /* a kick meant for the slot's last owner */
         v->dr6 = DR6_FIXED1;
+        v->last_apic = -1;
+        v->tlb_flush = 1;
         if (hvf_page_alloc(&v->vmcs)) return 1;
         /* The region starts with the VMCS revision identifier. */
         *(uint32_t *)v->vmcs.va = (uint32_t)hvf_rdmsr(MSR_VMX_BASIC) & 0x7fffffffu;
@@ -427,7 +429,10 @@ int hvf_vmx_reg_write(struct hvf_vm *vm, uint32_t vcpu, uint32_t reg, uint64_t v
 }
 
 int hvf_vmx_invalidate_tlb(struct hvf_vm *vm, uint32_t vcpu) {
-    return hvf_vcpu_get(vm, vcpu) ? 0 : 1;
+    struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);
+    if (!v) return 1;
+    v->tlb_flush = 1;
+    return 0;
 }
 int hvf_vmx_exec_time(struct hvf_vm *vm, uint32_t vcpu, uint64_t *ns) {
     struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);

@@ -39,6 +39,7 @@ static void node_free(struct hvf_ept_node *n, int level) {
 int hvf_ept_init(struct hvf_ept *ept) {
     memset(ept, 0, sizeof(*ept));
     ept->root = node_new(ept, 4);
+    ept->gen = 1;
     return ept->root ? 0 : 1;
 }
 
@@ -87,18 +88,20 @@ int hvf_ept_map_page(struct hvf_ept *ept, uint64_t gpa, uint64_t hpa, uint32_t p
     e = leaf_entry(ept, gpa, 1);
     if (!e) return 1;
     *e = hpa | perms | EPT_MEMTYPE_WB;
+    ept->gen++;
     return 0;
 }
 
 void hvf_ept_unmap_page(struct hvf_ept *ept, uint64_t gpa) {
     uint64_t *e = leaf_entry(ept, gpa, 0);
-    if (e) *e = 0;
+    if (e && *e) { *e = 0; ept->gen++; }
 }
 
 void hvf_ept_protect_page(struct hvf_ept *ept, uint64_t gpa, uint32_t perms) {
     uint64_t *e = leaf_entry(ept, gpa, 0);
     if (!e || !(*e & EPT_RWX) || !(perms & HVF_EPT_R) || (perms & ~7u)) return;
     *e = (*e & ~EPT_RWX) | perms;
+    ept->gen++;
 }
 
 uint64_t hvf_ept_lookup(const struct hvf_ept *ept, uint64_t gpa) {
