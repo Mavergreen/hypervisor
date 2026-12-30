@@ -31,6 +31,10 @@ void     hvf_user_unpin(struct hvf_pin *pin);
 
 /* This machine's model (sysctl hw.model) as a string; its length, or 0. */
 size_t hvf_model_name(char *name, size_t size);
+
+/* Register a sleep notifier that calls on_sleep on kIOMessageSystemWillSleep. */
+int  hvf_sleep_watch_start(void (*on_sleep)(void));
+void hvf_sleep_watch_stop(void);
 #ifdef __cplusplus
 }
 #endif

@@ -13,6 +13,7 @@
 #include "hvf_vmx.h"
 #include "hvf_ioctl.h"
 #include "hvf_count.h"
+#include "hvf_mem.h"
 
 /* Locks, in the order they are taken:
    g_vm_lock      creating and destroying the VM and its vcpus, and mapping.
@@ -46,6 +47,19 @@ static void vm_destroy_locked(void) {
     hvf_vmx_vm_destroy(g_vm);
     g_vm = NULL;
     for (i = 0; i < HVF_MAX_VCPU; i++) { g_dying[i] = 0; lck_mtx_unlock(g_vcpu_lock[i]); }
+}
+
+/* Clear any persistent VMCS before the host enters S3/standby. */
+static void hvf_on_sleep(void) {
+    uint32_t i;
+    lck_mtx_lock(g_vm_lock);
+    if (g_vm) {
+        for (i = 0; i < HVF_MAX_VCPU; i++) hvf_vmx_vcpu_kick(g_vm, i);
+        for (i = 0; i < HVF_MAX_VCPU; i++) lck_mtx_lock(g_vcpu_lock[i]);
+        hvf_vmx_vm_clear_all(g_vm);
+        for (i = 0; i < HVF_MAX_VCPU; i++) lck_mtx_unlock(g_vcpu_lock[i]);
+    }
+    lck_mtx_unlock(g_vm_lock);
 }
 
 static int hvf_open(dev_t dev, int flags, int devtype, proc_t p) {
@@ -254,6 +268,7 @@ kern_return_t hvf_start(kmod_info_t *ki, void *d) {
     if (!g_lock || !g_vm_lock) goto fail_lock;
     for (i = 0; i < HVF_MAX_VCPU; i++) if (!g_vcpu_lock[i]) goto fail_lock;
     if (hvf_vmx_global_init() != 0) goto fail_lock;
+    if (hvf_sleep_watch_start(hvf_on_sleep) != 0) goto fail_sleep;
     hvf_count_init();
     g_major = cdevsw_add(-1, &hvf_cdevsw);
     if (g_major < 0) goto fail_vmx;
@@ -268,6 +283,8 @@ kern_return_t hvf_start(kmod_info_t *ki, void *d) {
     return KERN_SUCCESS;
 fail_vmx:
     hvf_count_fini();
+    hvf_sleep_watch_stop();
+fail_sleep:
     hvf_vmx_global_fini();
 fail_lock:
     locks_free();
@@ -281,6 +298,7 @@ kern_return_t hvf_stop(kmod_info_t *ki, void *d) {
     if (g_open) { lck_mtx_unlock(g_lock); return KERN_FAILURE; }
     g_open = 1;                  /* no new opens from here on */
     lck_mtx_unlock(g_lock);
+    hvf_sleep_watch_stop();
     hvf_count_fini();
     /* Close destroyed the VM, and nothing is open to have made another. */
     if (g_devfs_node) { devfs_remove(g_devfs_node); g_devfs_node = NULL; }

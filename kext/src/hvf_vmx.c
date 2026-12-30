@@ -1,5 +1,6 @@
 #include "hvf_lock.h"
 #include "hvf_int.h"
+#include "hvf_count.h"
 
 /* spec: .superpowers/specs/2026-12-30-hvf-persistent-vmcs-design.md --
    keep a vcpu's VMCS current and launched across ioctls on its last CPU.
@@ -53,6 +54,9 @@ void hvf_vmcs_clear_all(struct hvf_vm *vm) {
         if (vm->vcpu[i].used) hvf_vmcs_clear(&vm->vcpu[i]);
     }
 }
+void hvf_vmx_vm_clear_all(struct hvf_vm *vm) {
+    hvf_vmcs_clear_all(vm);
+}
 
 int hvf_vmcs_enter(struct hvf_vcpu *v) {
     int cpu;
@@ -79,12 +83,14 @@ int hvf_vmcs_enter(struct hvf_vcpu *v) {
         return 1;
     }
     v->loaded_cpu = cpu;
+    /* Re-loading a VMCS puts it in clear state if something cleared it behind us. */
+    v->launched = 0;
     if (v->prev_vmcs == ~0ull) {
         v->vmcs_keep = 1;
     } else {
         /* Another hypervisor's VMCS was current on this CPU: restore it on leave. */
         v->vmcs_keep = 0;
-        v->launched = 0;
+        hvf_count_vmcs_fallback();
     }
     return 0;
 }

@@ -12,4 +12,8 @@ void hvf_count_entry(uint32_t reason, uint64_t irqoff_abs);
 void hvf_count_selfcheck(void);
 /* running: the kick found its vcpu inside a run call. */
 void hvf_count_kick(int running);
+/* A VM entry used VMRESUME instead of VMLAUNCH. */
+void hvf_count_resume(void);
+/* hvf_vmcs_enter found another hypervisor's VMCS current and fell back. */
+void hvf_count_vmcs_fallback(void);
 #endif

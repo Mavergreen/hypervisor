@@ -418,7 +418,11 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     hvf_fpu_guest_load(v);
     t0 = mach_absolute_time();
 
-    fail = hvf_vmx_enter(v->gpr, v->launched);
+    {
+        int was_resume = v->launched;
+        fail = hvf_vmx_enter(v->gpr, was_resume);
+        if (!fail && was_resume) hvf_count_resume();
+    }
 
     if (!fail) {
         if (v->vmcs_keep) v->launched = 1;

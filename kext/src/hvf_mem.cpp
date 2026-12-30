@@ -7,6 +7,8 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IOMessage.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
 #if defined(__clang__) && __clang_major__ >= 19
 #pragma clang diagnostic pop
 #endif
@@ -78,4 +80,35 @@ extern "C" size_t hvf_model_name(char *name, size_t size) {
     if (o) o->release();
     root->release();
     return n;
+}
+
+static IONotifier *g_sleep_notifier = NULL;
+static void (*g_on_sleep)(void) = NULL;
+
+static IOReturn hvf_sleep_cb(void *target, void *refCon, UInt32 messageType,
+                             IOService *provider, void *messageArgument,
+                             vm_size_t argSize) {
+    (void)target; (void)refCon; (void)provider; (void)messageArgument; (void)argSize;
+    if (messageType == kIOMessageSystemWillSleep && g_on_sleep)
+        g_on_sleep();
+    return kIOReturnSuccess;
+}
+
+extern "C" int hvf_sleep_watch_start(void (*on_sleep)(void)) {
+    if (g_sleep_notifier) return 0;
+    g_on_sleep = on_sleep;
+    g_sleep_notifier = registerSleepWakeInterest(hvf_sleep_cb, NULL, NULL);
+    if (!g_sleep_notifier) {
+        g_on_sleep = NULL;
+        return 1;
+    }
+    return 0;
+}
+
+extern "C" void hvf_sleep_watch_stop(void) {
+    if (g_sleep_notifier) {
+        g_sleep_notifier->remove();
+        g_sleep_notifier = NULL;
+    }
+    g_on_sleep = NULL;
 }

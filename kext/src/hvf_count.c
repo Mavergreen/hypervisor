@@ -10,7 +10,7 @@
 #define NREASON 72      /* the last also takes any higher reason */
 #define NHIST 4
 
-static volatile SInt64 c_entries, c_kicks, c_running, c_checks, c_total_abs, c_max_abs;
+static volatile SInt64 c_entries, c_resumes, c_fallbacks, c_kicks, c_running, c_checks, c_total_abs, c_max_abs;
 static volatile SInt64 c_hist[NHIST], c_exits[NREASON];
 static uint64_t hist_abs[NHIST - 1];    /* upper bounds, set at load */
 
@@ -32,6 +32,8 @@ void hvf_count_kick(int running) {
     OSAddAtomic64(1, &c_kicks);
     if (running) OSAddAtomic64(1, &c_running);
 }
+void hvf_count_resume(void) { OSAddAtomic64(1, &c_resumes); }
+void hvf_count_vmcs_fallback(void) { OSAddAtomic64(1, &c_fallbacks); }
 
 /* arg1: the counter; arg2: non-zero if it holds absolute time. */
 static int count_read SYSCTL_HANDLER_ARGS {
@@ -67,6 +69,8 @@ SYSCTL_NODE(_kern, OID_AUTO, hvf, CTLFLAG_RD | CTLFLAG_LOCKED, 0, "Hypervisor.fr
     SYSCTL_PROC(_kern_hvf, OID_AUTO, name, CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, \
                 (void *)&var, is_time, count_read, "QU", text)
 COUNTER(entries, c_entries, 0, "VM entries made");
+COUNTER(resumes, c_resumes, 0, "VM entries made with VMRESUME");
+COUNTER(vmcs_fallbacks, c_fallbacks, 0, "entries that found another hypervisor's VMCS current");
 COUNTER(kicks, c_kicks, 0, "requests to stop a vcpu");
 COUNTER(kicks_running, c_running, 0, "of those, how many found it in a run");
 COUNTER(selfchecks, c_checks, 0, "comparisons of the host's state after an entry");
@@ -78,7 +82,8 @@ SYSCTL_PROC(_kern_hvf, OID_AUTO, exits, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LO
             0, 0, exits_read, "A", "REASON:COUNT");
 
 static struct sysctl_oid *const oids[] = {
-    &sysctl__kern_hvf, &sysctl__kern_hvf_entries, &sysctl__kern_hvf_kicks,
+    &sysctl__kern_hvf, &sysctl__kern_hvf_entries, &sysctl__kern_hvf_resumes,
+    &sysctl__kern_hvf_vmcs_fallbacks, &sysctl__kern_hvf_kicks,
     &sysctl__kern_hvf_kicks_running, &sysctl__kern_hvf_selfchecks,
     &sysctl__kern_hvf_irqoff_total_ns, &sysctl__kern_hvf_irqoff_max_ns,
     &sysctl__kern_hvf_irqoff_hist, &sysctl__kern_hvf_exits,
