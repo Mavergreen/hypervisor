@@ -49,7 +49,7 @@ set -- --name hypervisor --src "$STAGE" --include "$ROOT/common" \
   --version "$VERSION" --version-macro HVF_VERSION \
   --clang22 "$CL" --cctools "$CCT"
 [ -z "$SDK" ] || set -- "$@" --sdk "$SDK"
-sh "$S/build-kext.sh" "$@" "$OUT/kext-build" -- -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT
+sh "$S/build-kext.sh" "$@" "$OUT/kext-build" -- -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -Wno-cast-function-type-mismatch
 
 cp -R "$OUT/kext-build/hypervisor.kext" "$TREE/Library/Extensions/hypervisor.kext"
 
