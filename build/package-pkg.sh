@@ -41,7 +41,7 @@ sh "$SHIPYARD_SCRIPTS/build-kext.sh" --name hypervisor --src "$KEXT_SRC" \
 
 K="$STAGE/Library/Extensions/hypervisor.kext"
 F="$STAGE/Library/Frameworks/Hypervisor.framework"
-mkdir -p "$STAGE/Library/Extensions" "$F/Versions/A/Headers"
+mkdir -p "$STAGE/Library/Extensions" "$F/Versions/A/Headers" "$F/Versions/A/Resources"
 cp -R "$KEXT_OUT/hypervisor.kext" "$K"
 # platform: kextd refuses a kext writable by anyone but root (kext_tools 10.9, checkFileOwnership)
 find "$K" -type d -exec chmod 755 {} +
@@ -49,6 +49,23 @@ find "$K" -type f -exec chmod 644 {} +
 chmod 755 "$K/Contents/MacOS/hypervisor"
 
 cp "$MAVERICKS_ROOT"/shim/include/Hypervisor/*.h "$F/Versions/A/Headers/"
+cat > "$F/Versions/A/Resources/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>English</string>
+  <key>CFBundleExecutable</key><string>Hypervisor</string>
+  <key>CFBundleIdentifier</key><string>$ID.framework</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Hypervisor</string>
+  <key>CFBundlePackageType</key><string>FMWK</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+</dict>
+</plist>
+EOF
 "$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -mmacosx-version-min=10.9 \
   -isysroot "$SDK" -Wall -Wextra -std=c99 -O2 -I"$MAVERICKS_ROOT/shim/include" -I"$MAVERICKS_ROOT/common" \
   -dynamiclib -install_name /Library/Frameworks/Hypervisor.framework/Versions/A/Hypervisor \
@@ -56,6 +73,7 @@ cp "$MAVERICKS_ROOT"/shim/include/Hypervisor/*.h "$F/Versions/A/Headers/"
   -o "$F/Versions/A/Hypervisor" "$MAVERICKS_ROOT/shim/src/hv.c" >&2
 ln -sfn A "$F/Versions/Current"
 ln -sfn Versions/Current/Headers "$F/Headers"
+ln -sfn Versions/Current/Resources "$F/Resources"
 ln -sfn Versions/Current/Hypervisor "$F/Hypervisor"
 
 sh "$SHIPYARD_SCRIPTS/stage_product.sh" --stage "$STAGE" --product hypervisor \
