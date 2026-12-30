@@ -3,8 +3,17 @@
 #include <stdint.h>
 #include <mach/mach_types.h>   /* task_t */
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct hvf_vm;
 #define HVF_MAX_VCPU 16
+#define HVF_MAX_VM   64
+
+/* Bare-metal safety gate run in kmod_start before IOKit matching.
+ * Returns 0 if allowed to load, non-zero if refused. */
+int  hvf_vmx_lock_check(void);
 
 /* Returns 0 on success, non-zero errno-style on failure.
  * Mock (Phase 1) and real (Phase 2) both implement this exact interface. */
@@ -57,5 +66,9 @@ void hvf_vmx_vcpu_kick_slot(volatile uint32_t *kick_flag, volatile int *in_run,
 void hvf_vmx_vm_clear_all(struct hvf_vm *vm);
 /* Disable persistent VMCS across ioctls while transitioning into sleep. */
 void hvf_vmx_set_sleeping(int sleeping);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

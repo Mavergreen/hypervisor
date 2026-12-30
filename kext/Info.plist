@@ -19,6 +19,16 @@
     <key>com.apple.kpi.iokit</key><string>12.0.0</string>
     <key>com.apple.kpi.unsupported</key><string>12.0.0</string>
   </dict>
-  <key>IOKitPersonalities</key><dict/>
+  <key>IOKitPersonalities</key>
+  <dict>
+    <key>HVFService</key>
+    <dict>
+      <key>CFBundleIdentifier</key><string>com.schmonz.hvf</string>
+      <key>IOClass</key><string>HVFService</string>
+      <key>IOMatchCategory</key><string>HVFService</string>
+      <key>IOProviderClass</key><string>IOResources</string>
+      <key>IOUserClientClass</key><string>HVFUserClient</string>
+    </dict>
+  </dict>
 </dict>
 </plist>

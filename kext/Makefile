@@ -26,16 +26,20 @@ VMX_OBJ =
 endif
 
 SRC = src/hvf_info.c src/hvf_main.c src/hvf_count.c $(VMX_SRC)
-CXXKFLAGS = $(filter-out -std=gnu99,$(KFLAGS)) -fno-rtti -fno-exceptions -fapple-kext
+CXX_OBJ = hvf_iokit.o $(VMX_OBJ)
+CXXKFLAGS = $(filter-out -std=gnu99,$(KFLAGS)) -std=gnu++11 -Wno-deprecated-register -fno-rtti -fno-exceptions -fapple-kext
 
 # Rebuilt every time: mock and real share one output path.
 .PHONY: $(EXEC)
-$(EXEC): $(SRC) $(VMX_OBJ)
+$(EXEC): $(SRC) $(CXX_OBJ)
 	mkdir -p $(BUNDLE)/Contents/MacOS
 	cp Info.plist $(BUNDLE)/Contents/Info.plist
 	$(CC) $(KFLAGS) -Xlinker -kext -nostdlib \
 		-lkmod -lkmodc++ -lcc_kext \
-		-o $(EXEC) $(SRC) $(VMX_OBJ)
+		-o $(EXEC) $(SRC) $(CXX_OBJ)
+
+hvf_iokit.o: src/hvf_iokit.cpp src/hvf_vmx.h src/hvf_count.h ../common/hvf_ioctl.h
+	c++ $(CXXKFLAGS) -c -o $@ src/hvf_iokit.cpp
 
 hvf_mem.o: src/hvf_mem.cpp src/hvf_mem.h
 	c++ $(CXXKFLAGS) -c -o $@ src/hvf_mem.cpp

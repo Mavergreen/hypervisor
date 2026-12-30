@@ -24,6 +24,7 @@ struct hvf_vm {
     int mapped;   /* count of successful hvf_vmx_vm_map calls */
 };
 
+int hvf_vmx_lock_check(void) { return 0; }
 int hvf_vmx_global_init(void) { return 0; }
 void hvf_vmx_global_fini(void) {}
 

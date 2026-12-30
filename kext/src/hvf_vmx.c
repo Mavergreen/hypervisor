@@ -272,8 +272,11 @@ int hvf_tsc_msr(struct hvf_vcpu *v, uint64_t *value, int write) {
 
 static lck_grp_t *hvf_grp;
 
+int hvf_vmx_lock_check(void) {
+    return hvf_lock_open() ? 0 : 1;
+}
+
 int hvf_vmx_global_init(void) {
-    if (!hvf_lock_open()) return 1;     /* before anything touches VMX */
     struct tsc_info info;
     tsc_get_info(&info);
     ticks_per_ms = info.hz / 1000;
@@ -421,17 +424,6 @@ fail:
     return err ? err : EINVAL;
 }
 
-static void vm_locks_free(struct hvf_vm *vm) {
-    for (uint32_t i = 0; i < HVF_MAX_VCPU; i++) {
-        if (vm->vcpu_lock[i]) {
-            lck_mtx_free(vm->vcpu_lock[i], hvf_grp);
-            vm->vcpu_lock[i] = NULL;
-        }
-    }
-    if (vm->vm_lock) { lck_mtx_free(vm->vm_lock, hvf_grp); vm->vm_lock = NULL; }
-    if (vm->ept_lock) { lck_rw_free(vm->ept_lock, hvf_grp); vm->ept_lock = NULL; }
-}
-
 int hvf_vmx_vm_create(struct hvf_vm **vm, volatile uint32_t *kick_flag,
                       volatile int *in_run) {
     struct hvf_vm *p;
@@ -451,16 +443,11 @@ int hvf_vmx_vm_create(struct hvf_vm **vm, volatile uint32_t *kick_flag,
     p->kick_flag = kick_flag ? kick_flag : p->kick_flag_buf;
     p->in_run = in_run ? in_run : p->in_run_buf;
     p->ept_lock = lck_rw_alloc_init(hvf_grp, LCK_ATTR_NULL);
-    p->vm_lock = lck_mtx_alloc_init(hvf_grp, LCK_ATTR_NULL);
-    if (!p->ept_lock || !p->vm_lock) { vm_locks_free(p); _FREE(p, M_TEMP); return 1; }
-    for (uint32_t i = 0; i < HVF_MAX_VCPU; i++) {
-        p->vcpu_lock[i] = lck_mtx_alloc_init(hvf_grp, LCK_ATTR_NULL);
-        if (!p->vcpu_lock[i]) { vm_locks_free(p); _FREE(p, M_TEMP); return 1; }
-    }
-    if (hvf_ept_init(&p->ept)) { vm_locks_free(p); _FREE(p, M_TEMP); return 1; }
+    if (!p->ept_lock) { _FREE(p, M_TEMP); return 1; }
+    if (hvf_ept_init(&p->ept)) { lck_rw_free(p->ept_lock, hvf_grp); _FREE(p, M_TEMP); return 1; }
     if (tsc_sample_base(&p->tsc_base)) {
         hvf_ept_destroy(&p->ept);
-        vm_locks_free(p);
+        lck_rw_free(p->ept_lock, hvf_grp);
         _FREE(p, M_TEMP);
         return 1;
     }
@@ -473,7 +460,7 @@ void hvf_vmx_vm_destroy(struct hvf_vm *vm) {
     for (uint32_t i = 0; i < HVF_MAX_VCPU; i++) hvf_vmx_vcpu_destroy(vm, i);
     hvf_ept_destroy(&vm->ept);
     while ((r = vm->ranges)) { vm->ranges = r->next; range_free(r); }
-    vm_locks_free(vm);
+    if (vm->ept_lock) { lck_rw_free(vm->ept_lock, hvf_grp); vm->ept_lock = NULL; }
     _FREE(vm, M_TEMP);
 }
 

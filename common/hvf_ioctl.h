@@ -52,4 +52,32 @@ struct hvf_rawcaps { uint64_t msr[18]; uint32_t cpuid1_ecx, cpuid7_ebx; uint64_t
 #define HVF_IOC_EXEC_TIME    _IOWR('h', 21, struct hvf_reg_args)   /* value: nanoseconds */
 #define HVF_IOC_RAW_CAPS     _IOR('h', 22, struct hvf_rawcaps)
 
+/* IOKit HVFUserClient externalMethod selectors (IOConnectCallStructMethod).
+   Each comment notes (in_struct, out_struct); '-' means 0 bytes. */
+enum hvf_selector {
+    HVF_SEL_VM_CREATE = 0,  /* (-, -) */
+    HVF_SEL_VM_DESTROY,     /* (-, -) */
+    HVF_SEL_VM_MAP,         /* (hvf_map_args, -) */
+    HVF_SEL_VM_UNMAP,       /* (hvf_map_args, -) */
+    HVF_SEL_VM_PROTECT,     /* (hvf_map_args, -) */
+    HVF_SEL_VCPU_CREATE,    /* (-, hvf_vcpu_args) */
+    HVF_SEL_VCPU_DESTROY,   /* (hvf_vcpu_args, -) */
+    HVF_SEL_REG_READ,       /* (hvf_reg_args, hvf_reg_args) */
+    HVF_SEL_REG_WRITE,      /* (hvf_reg_args, -) */
+    HVF_SEL_VMCS_READ,      /* (hvf_vmcs_args, hvf_vmcs_args) */
+    HVF_SEL_VMCS_WRITE,     /* (hvf_vmcs_args, -) */
+    HVF_SEL_CAP_READ,       /* (hvf_cap_args, hvf_cap_args) */
+    HVF_SEL_VCPU_RUN,       /* (hvf_run_args, hvf_run_args) */
+    HVF_SEL_VCPU_KICK,      /* (hvf_vcpu_args, -) */
+    HVF_SEL_MSR_READ,       /* (hvf_msr_args, hvf_msr_args) */
+    HVF_SEL_MSR_WRITE,      /* (hvf_msr_args, -) */
+    HVF_SEL_MSR_NATIVE,     /* (hvf_msr_args, -) */
+    HVF_SEL_FPSTATE_READ,   /* (hvf_fpstate_args, -) */
+    HVF_SEL_FPSTATE_WRITE,  /* (hvf_fpstate_args, -) */
+    HVF_SEL_INVALIDATE_TLB, /* (hvf_vcpu_args, -) */
+    HVF_SEL_EXEC_TIME,      /* (hvf_reg_args, hvf_reg_args) */
+    HVF_SEL_RAW_CAPS,       /* (-, hvf_rawcaps) */
+    HVF_SEL_COUNT
+};
+
 #endif /* HVF_IOCTL_H */

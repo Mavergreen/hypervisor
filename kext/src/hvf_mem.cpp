@@ -3,8 +3,6 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOMemoryDescriptor.h>
-#include <IOKit/IOMessage.h>
-#include <IOKit/pwr_mgt/RootDomain.h>
 #include "hvf_mem.h"
 
 int hvf_page_alloc(struct hvf_page *pg) {
@@ -73,38 +71,4 @@ extern "C" size_t hvf_model_name(char *name, size_t size) {
     if (o) o->release();
     root->release();
     return n;
-}
-
-static IONotifier *g_sleep_notifier = NULL;
-static void (*g_on_power)(int sleeping) = NULL;
-
-static IOReturn hvf_sleep_cb(void *target, void *refCon, UInt32 messageType,
-                             IOService *provider, void *messageArgument,
-                             vm_size_t argSize) {
-    (void)target; (void)refCon; (void)provider; (void)messageArgument; (void)argSize;
-    if (!g_on_power) return kIOReturnSuccess;
-    if (messageType == kIOMessageSystemWillSleep)
-        g_on_power(1);
-    else if (messageType == kIOMessageSystemHasPoweredOn)
-        g_on_power(0);
-    return kIOReturnSuccess;
-}
-
-extern "C" int hvf_sleep_watch_start(void (*cb)(int sleeping)) {
-    if (g_sleep_notifier) return 0;
-    g_on_power = cb;
-    g_sleep_notifier = registerSleepWakeInterest(hvf_sleep_cb, NULL, NULL);
-    if (!g_sleep_notifier) {
-        g_on_power = NULL;
-        return 1;
-    }
-    return 0;
-}
-
-extern "C" void hvf_sleep_watch_stop(void) {
-    if (g_sleep_notifier) {
-        g_sleep_notifier->remove();
-        g_sleep_notifier = NULL;
-    }
-    g_on_power = NULL;
 }

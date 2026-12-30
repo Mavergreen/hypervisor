@@ -1,6 +1,9 @@
 #ifndef HVF_COUNT_H
 #define HVF_COUNT_H
 #include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 /* Counters under kern.hvf, read-only, zero at load. The updates neither
    allocate, log nor block: they run without a lock, some with interrupts off. */
 int  hvf_count_init(void);
@@ -22,4 +25,7 @@ int      hvf_wired_reserve(uint64_t bytes);
 void     hvf_wired_release(uint64_t bytes);
 uint64_t hvf_wired_bytes(void);
 uint64_t hvf_wired_limit_bytes(void);
+#ifdef __cplusplus
+}
+#endif
 #endif

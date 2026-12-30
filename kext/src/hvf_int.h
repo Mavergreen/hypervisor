@@ -168,9 +168,6 @@ struct hvf_vm {
        vcpu is in the guest while a page is taken away. */
     struct hvf_range *ranges;
     lck_rw_t        *ept_lock;
-    lck_mtx_t       *vm_lock;
-    lck_mtx_t       *vcpu_lock[HVF_MAX_VCPU];
-    volatile int     dying[HVF_MAX_VCPU];
     volatile uint32_t kick_flag_buf[HVF_MAX_VCPU];
     volatile int     in_run_buf[HVF_MAX_VCPU];
     volatile uint32_t *kick_flag;
