@@ -31,7 +31,6 @@ clang22 and cctools are left out on purpose so a toolchain bump ships with the n
 - install-path:Library/Extensions/*: hypervisor.kext; 10.9 loads third-party kexts only from here
 - install-path:Library/Frameworks/*: Hypervisor.framework; linkers and dyld search here by default for `-framework Hypervisor`
 - no-standalone: Hypervisor for Mavericks installs a kext and framework shim where 10.9 looks for them, so there is no tree that runs from where it is unpacked
-- on-target: bare-metal check 1 (all rungs 1-6c, 7a-7c) passed on MacBookPro10,1 (10.9.5) manually; exit: add a Mavergreen/mavericks-vm@v1 install-and-probe job in release.yml after v0.1
 - self-upstream-exclude:comment-reasons: the conventions gate's comment config; not in the pkg
 - self-upstream-exclude:release-notes/**: release-note sources; not in the pkg
 - self-upstream-exclude:HYPERVISOR.md: design notes and measurements; not in the pkg

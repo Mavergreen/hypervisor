@@ -202,6 +202,47 @@ jobs:
           if-no-files-found: error
           path: dist/*
 
+  on-mavericks:
+    needs: [build]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: hypervisor
+          path: dist
+      - name: Install and verify this run's pkg on Mac OS X 10.9.5
+        uses: Mavergreen/mavericks-vm@v1
+        env:
+          VER: ${{ needs.build.outputs.ver }}
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          envs: VER
+          copyback: false
+          debug-on-error: true
+          run: |
+            set -eu
+            sudo -n true || { echo "guest user cannot sudo without a password"; exit 1; }
+            sudo -n installer -pkg "dist/hypervisor-$VER.pkg" -target /
+            test -d /Library/Extensions/hypervisor.kext
+            test -d /Library/Frameworks/Hypervisor.framework
+            got="$(/usr/libexec/PlistBuddy -c 'Print :version' /usr/local/mavergreen/hypervisor/mavergreen.plist)"
+            [ "$got" = "$VER" ] || { echo "installed hypervisor is $got, expected $VER"; exit 1; }
+            sudo -n kextstat -b dev.mavergreen.hypervisor 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' /Library/Extensions/hypervisor.kext/Contents/Info.plist | grep -qx dev.mavergreen.hypervisor
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' /Library/Frameworks/Hypervisor.framework/Versions/A/Resources/Info.plist | grep -qx dev.mavergreen.hypervisor.framework
+            nm -g /Library/Frameworks/Hypervisor.framework/Hypervisor | grep -q ' _hv_vm_create$'
+            sudo -n /usr/local/bin/mavergreen uninstall hypervisor
+            test ! -e /Library/Extensions/hypervisor.kext
+            test ! -e /Library/Frameworks/Hypervisor.framework
+
   scan:
     needs: [build]
     if: always() && needs.build.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
@@ -215,7 +256,7 @@ jobs:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
   publish:
-    needs: [version-check, build, scan]
+    needs: [version-check, build, scan, on-mavericks]
     if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
@@ -241,7 +282,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, scan, publish, retry]
+    needs: [version-check, build, on-mavericks, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

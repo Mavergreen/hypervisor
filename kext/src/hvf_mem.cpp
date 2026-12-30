@@ -1,15 +1,8 @@
-#if defined(__clang__) && __cplusplus >= 201703L
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wregister"
-#endif
 #include <IOKit/IOLib.h>
 #include <IOKit/IORegistryEntry.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOMemoryDescriptor.h>
-#if defined(__clang__) && __cplusplus >= 201703L
-#pragma clang diagnostic pop
-#endif
 #include "hvf_mem.h"
 
 int hvf_page_alloc(struct hvf_page *pg) {
