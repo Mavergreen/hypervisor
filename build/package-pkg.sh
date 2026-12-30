@@ -37,7 +37,7 @@ mv "$KEXT_SRC/hvf_info.c.new" "$KEXT_SRC/hvf_info.c"
 sh "$SHIPYARD_SCRIPTS/build-kext.sh" --name hypervisor --src "$KEXT_SRC" \
   --include "$MAVERICKS_ROOT/common" --version "$VERSION" --version-macro HVF_VERSION \
   --clang22 "$CL" --cctools "$cctools" --sdk "$SDK" "$KEXT_OUT" \
-  -- -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -Wno-cast-function-type-mismatch >&2
+  -- -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT >&2
 
 K="$STAGE/Library/Extensions/hypervisor.kext"
 F="$STAGE/Library/Frameworks/Hypervisor.framework"

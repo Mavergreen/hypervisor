@@ -220,11 +220,18 @@ static int hvf_ioctl(dev_t dev, u_long cmd, caddr_t data, int fflag, proc_t p) {
     }
 }
 
+#if defined(__clang__) && __clang_major__ >= 19
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
+#endif
 static struct cdevsw hvf_cdevsw = {
     hvf_open, hvf_close, eno_rdwrt, eno_rdwrt, hvf_ioctl,
     eno_stop, eno_reset, NULL, eno_select, eno_mmap,
     eno_strat, eno_getc, eno_putc, 0
 };
+#if defined(__clang__) && __clang_major__ >= 19
+#pragma clang diagnostic pop
+#endif
 
 static void locks_free(void) {
     uint32_t i;
