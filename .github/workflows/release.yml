@@ -238,7 +238,7 @@ jobs:
             sudo -n kextstat -b dev.mavergreen.hypervisor 2>/dev/null || true
             /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' /Library/Extensions/hypervisor.kext/Contents/Info.plist | grep -qx dev.mavergreen.hypervisor
             /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' /Library/Frameworks/Hypervisor.framework/Versions/A/Resources/Info.plist | grep -qx dev.mavergreen.hypervisor.framework
-            nm -g /Library/Frameworks/Hypervisor.framework/Hypervisor | grep -q ' _hv_vm_create$'
+            /usr/bin/python -c 'import ctypes; lib = ctypes.CDLL("/Library/Frameworks/Hypervisor.framework/Hypervisor"); assert hasattr(lib, "hv_vm_create")'
             sudo -n /usr/local/bin/mavergreen uninstall hypervisor
             test ! -e /Library/Extensions/hypervisor.kext
             test ! -e /Library/Frameworks/Hypervisor.framework
