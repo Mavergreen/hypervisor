@@ -149,6 +149,7 @@ struct hvf_vcpu {
     uint64_t        prev_vmcs;
     uint64_t        last_eptp, last_ept_gen;
     int             last_apic, tlb_flush, vmcs_inited;
+    int             loaded_cpu, launched, vmcs_keep;
     uint64_t        irqoff_from, irqoff_to;     /* set by vmcs_enter and vmcs_leave */
 };
 
@@ -210,6 +211,8 @@ int  hvf_tsc_sync(struct hvf_vcpu *v);
 int  hvf_tsc_msr(struct hvf_vcpu *v, uint64_t *value, int write);
 int  hvf_vmcs_enter(struct hvf_vcpu *v);
 void hvf_vmcs_leave(struct hvf_vcpu *v);
+void hvf_vmcs_clear(struct hvf_vcpu *v);
+void hvf_vmcs_clear_all(struct hvf_vm *vm);
 
 /* hvf_run.c */
 void hvf_kick_reset(uint32_t vcpu);

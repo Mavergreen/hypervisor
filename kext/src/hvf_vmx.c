@@ -1,24 +1,100 @@
 #include "hvf_lock.h"
 #include "hvf_int.h"
 
-/* A VMCS may be current on one CPU only, and another hypervisor kext may have
-   left its own VMCS current on this one. So: interrupts off (no preemption, no
-   migration), remember the other VMCS, load ours. hvf_vmcs_leave undoes all three.
-   No blocking call is allowed between the two. */
+/* spec: .superpowers/specs/2026-12-30-hvf-persistent-vmcs-design.md --
+   keep a vcpu's VMCS current and launched across ioctls on its last CPU.
+   Clear remotely via mp_rendezvous_no_intrs on migration, destroy, unload,
+   or sleep. Fall back to save/restore + VMCLEAR if another hypervisor's
+   VMCS is current on this CPU. */
+extern int cpu_number(void);
+extern void mp_rendezvous_no_intrs(void (*action_func)(void *), void *arg);
+
+struct hvf_vmclear_req {
+    uint64_t pa;
+    int      target_cpu;
+};
+static void vmclear_ipi_cb(void *arg) {
+    struct hvf_vmclear_req *req = (struct hvf_vmclear_req *)arg;
+    if (cpu_number() != req->target_cpu) return;
+    (void)vmx_vmclear(req->pa);
+}
+
+void hvf_vmcs_clear(struct hvf_vcpu *v) {
+    boolean_t intr;
+    int target;
+    if (!v || !v->vmcs.pa) return;
+    intr = ml_set_interrupts_enabled(FALSE);
+    target = v->loaded_cpu;
+    if (target < 0) {
+        (void)ml_set_interrupts_enabled(intr);
+        return;
+    }
+    if (target == cpu_number()) {
+        (void)vmx_vmclear(v->vmcs.pa);
+        v->loaded_cpu = -1;
+        v->launched = 0;
+        (void)ml_set_interrupts_enabled(intr);
+        return;
+    }
+    (void)ml_set_interrupts_enabled(intr);
+    {
+        struct hvf_vmclear_req req;
+        req.pa = v->vmcs.pa;
+        req.target_cpu = target;
+        mp_rendezvous_no_intrs(vmclear_ipi_cb, &req);
+    }
+    v->loaded_cpu = -1;
+    v->launched = 0;
+}
+
+void hvf_vmcs_clear_all(struct hvf_vm *vm) {
+    if (!vm) return;
+    for (uint32_t i = 0; i < HVF_MAX_VCPU; i++) {
+        if (vm->vcpu[i].used) hvf_vmcs_clear(&vm->vcpu[i]);
+    }
+}
+
 int hvf_vmcs_enter(struct hvf_vcpu *v) {
-    v->saved_intr = ml_set_interrupts_enabled(FALSE);
+    int cpu;
+    for (;;) {
+        v->saved_intr = ml_set_interrupts_enabled(FALSE);
+        cpu = cpu_number();
+        if (v->loaded_cpu >= 0 && v->loaded_cpu != cpu) {
+            (void)ml_set_interrupts_enabled(v->saved_intr);
+            hvf_vmcs_clear(v);
+            continue;
+        }
+        break;
+    }
     v->irqoff_from = mach_absolute_time();
     v->prev_vmcs = vmx_vmptrst();
+    if (v->prev_vmcs == v->vmcs.pa) {
+        v->loaded_cpu = cpu;
+        v->vmcs_keep = 1;
+        return 0;
+    }
     if (vmx_vmptrld(v->vmcs.pa)) {
         if (v->prev_vmcs != ~0ull) (void)vmx_vmptrld(v->prev_vmcs);
         (void)ml_set_interrupts_enabled(v->saved_intr);
         return 1;
     }
+    v->loaded_cpu = cpu;
+    if (v->prev_vmcs == ~0ull) {
+        v->vmcs_keep = 1;
+    } else {
+        /* Another hypervisor's VMCS was current on this CPU: restore it on leave. */
+        v->vmcs_keep = 0;
+        v->launched = 0;
+    }
     return 0;
 }
 void hvf_vmcs_leave(struct hvf_vcpu *v) {
-    (void)vmx_vmclear(v->vmcs.pa);
-    if (v->prev_vmcs != ~0ull) (void)vmx_vmptrld(v->prev_vmcs);
+    if (!v->vmcs_keep) {
+        (void)vmx_vmclear(v->vmcs.pa);
+        v->loaded_cpu = -1;
+        v->launched = 0;
+        if (v->prev_vmcs != ~0ull) (void)vmx_vmptrld(v->prev_vmcs);
+    }
     v->irqoff_to = mach_absolute_time();
     (void)ml_set_interrupts_enabled(v->saved_intr);
 }
@@ -280,6 +356,7 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
         v->dr6 = DR6_FIXED1;
         v->last_apic = -1;
         v->tlb_flush = 1;
+        v->loaded_cpu = -1;
         if (hvf_page_alloc(&v->vmcs)) return 1;
         /* The region starts with the VMCS revision identifier. */
         *(uint32_t *)v->vmcs.va = (uint32_t)hvf_rdmsr(MSR_VMX_BASIC) & 0x7fffffffu;
@@ -311,7 +388,7 @@ int hvf_vmx_vcpu_create(struct hvf_vm *vm, uint32_t *vcpuid) {
 void hvf_vmx_vcpu_destroy(struct hvf_vm *vm, uint32_t vcpu) {
     struct hvf_vcpu *v = hvf_vcpu_get(vm, vcpu);
     if (!v) return;
-    /* Every path leaves the VMCS clear, so the page is free to go. */
+    hvf_vmcs_clear(v);
     hvf_page_free(&v->vmcs);
     hvf_msr_fini(v);
     hvf_fpu_fini(v);

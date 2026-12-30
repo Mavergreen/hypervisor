@@ -26,14 +26,13 @@ RD_SEG(cs) RD_SEG(ss) RD_SEG(ds) RD_SEG(es) RD_SEG(fs) RD_SEG(gs)
 static inline uint16_t rd_tr(void)   { uint16_t v; __asm__ __volatile__("str %0"  : "=r"(v)); return v; }
 static inline uint16_t rd_ldtr(void) { uint16_t v; __asm__ __volatile__("sldt %0" : "=r"(v)); return v; }
 
-/* int hvf_vmx_enter(uint64_t *gpr)
+/* int hvf_vmx_enter(uint64_t *gpr, int resume)
    gpr is the vcpu's shadow array, indexed by hv_x86_reg_t (slot * 8 below).
    Records the stack pointer and the exit label as the host's RSP and RIP,
-   loads the guest's general registers and enters. Returns 0 after a VM exit
-   with the guest's registers stored back, 1 if the entry itself failed
-   (VMfail: nothing ran, nothing changed). Shape follows NetBSD NVMM's
-   vmx_vmlaunch / vmx_resume_rip; no code is taken from it. */
-int hvf_vmx_enter(uint64_t *gpr);
+   loads the guest's general registers and enters with VMRESUME when resume
+   is nonzero, else VMLAUNCH. Returns 0 after a VM exit with the guest's
+   registers stored back, 1 if the entry itself failed (VMfail). */
+int hvf_vmx_enter(uint64_t *gpr, int resume);
 __asm__(
 "    .text\n"
 "    .globl _hvf_vmx_enter\n"
@@ -53,6 +52,8 @@ __asm__(
 "    movl  $0x6c16, %eax\n"             /* HOST_RIP */
 "    vmwrite %rcx, %rax\n"
 "    jna   Lhvf_vmx_fail\n"
+"    testl %esi, %esi\n"
+"    jnz   Lhvf_vmx_do_resume\n"
 "    movq  16(%rdi), %rax\n"
 "    movq  24(%rdi), %rcx\n"
 "    movq  32(%rdi), %rdx\n"
@@ -69,7 +70,25 @@ __asm__(
 "    movq  136(%rdi), %r15\n"
 "    movq  56(%rdi), %rdi\n"
 "    vmlaunch\n"
-"Lhvf_vmx_fail:\n"                      /* VMLAUNCH fell through */
+"    jmp   Lhvf_vmx_fail\n"
+"Lhvf_vmx_do_resume:\n"
+"    movq  16(%rdi), %rax\n"
+"    movq  24(%rdi), %rcx\n"
+"    movq  32(%rdi), %rdx\n"
+"    movq  40(%rdi), %rbx\n"
+"    movq  48(%rdi), %rsi\n"
+"    movq  72(%rdi), %rbp\n"
+"    movq  80(%rdi), %r8\n"
+"    movq  88(%rdi), %r9\n"
+"    movq  96(%rdi), %r10\n"
+"    movq  104(%rdi), %r11\n"
+"    movq  112(%rdi), %r12\n"
+"    movq  120(%rdi), %r13\n"
+"    movq  128(%rdi), %r14\n"
+"    movq  136(%rdi), %r15\n"
+"    movq  56(%rdi), %rdi\n"
+"    vmresume\n"
+"Lhvf_vmx_fail:\n"                      /* VMLAUNCH/VMRESUME fell through */
 "    popq  %rdi\n"
 "    popq  %r15\n"
 "    popq  %r14\n"
@@ -399,9 +418,10 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
     hvf_fpu_guest_load(v);
     t0 = mach_absolute_time();
 
-    fail = hvf_vmx_enter(v->gpr);
+    fail = hvf_vmx_enter(v->gpr, v->launched);
 
     if (!fail) {
+        if (v->vmcs_keep) v->launched = 1;
         guest_abs = mach_absolute_time() - t0;
         v->exec_abs += guest_abs;
         v->cr2 = rd_cr2();
@@ -469,6 +489,7 @@ static int run_entry(struct hvf_vm *vm, uint32_t vcpu, unsigned entered,
             if (info & (1ull << 31)) *kicked = HVF_RUN_EVENT;
         }
     } else {
+        v->launched = 0;
         (void)vmx_vmread(0x4400, &err);     /* VM-instruction error */
     }
     /* Turns interrupts back on, which delivers the external interrupt that
