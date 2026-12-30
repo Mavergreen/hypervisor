@@ -51,5 +51,7 @@ int  hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,
 void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu);
 /* Clears any persistent VMCS state for all vcpus in the VM (e.g. before sleep). */
 void hvf_vmx_vm_clear_all(struct hvf_vm *vm);
+/* Disable persistent VMCS across ioctls while transitioning into sleep. */
+void hvf_vmx_set_sleeping(int sleeping);
 
 #endif

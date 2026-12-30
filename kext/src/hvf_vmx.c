@@ -10,19 +10,28 @@
 extern int cpu_number(void);
 extern void mp_rendezvous_no_intrs(void (*action_func)(void *), void *arg);
 
+static volatile int g_vmcs_sleeping = 0;
+
+void hvf_vmx_set_sleeping(int sleeping) {
+    g_vmcs_sleeping = sleeping ? 1 : 0;
+}
+
 struct hvf_vmclear_req {
-    uint64_t pa;
-    int      target_cpu;
+    uint64_t     pa;
+    int          target_cpu;
+    volatile int ran;
+    volatile int fail;
 };
 static void vmclear_ipi_cb(void *arg) {
     struct hvf_vmclear_req *req = (struct hvf_vmclear_req *)arg;
     if (cpu_number() != req->target_cpu) return;
-    (void)vmx_vmclear(req->pa);
+    req->fail = vmx_vmclear(req->pa);
+    req->ran = 1;
 }
 
 void hvf_vmcs_clear(struct hvf_vcpu *v) {
     boolean_t intr;
-    int target;
+    int target, fail;
     if (!v || !v->vmcs.pa) return;
     intr = ml_set_interrupts_enabled(FALSE);
     target = v->loaded_cpu;
@@ -31,10 +40,11 @@ void hvf_vmcs_clear(struct hvf_vcpu *v) {
         return;
     }
     if (target == cpu_number()) {
-        (void)vmx_vmclear(v->vmcs.pa);
+        fail = vmx_vmclear(v->vmcs.pa);
         v->loaded_cpu = -1;
         v->launched = 0;
         (void)ml_set_interrupts_enabled(intr);
+        if (fail) printf("hvf: local vmclear failed on cpu %d\n", target);
         return;
     }
     (void)ml_set_interrupts_enabled(intr);
@@ -42,7 +52,12 @@ void hvf_vmcs_clear(struct hvf_vcpu *v) {
         struct hvf_vmclear_req req;
         req.pa = v->vmcs.pa;
         req.target_cpu = target;
+        req.ran = 0;
+        req.fail = 0;
         mp_rendezvous_no_intrs(vmclear_ipi_cb, &req);
+        if (!req.ran || req.fail)
+            printf("hvf: remote vmclear target=%d ran=%d fail=%d\n",
+                   target, req.ran, req.fail);
     }
     v->loaded_cpu = -1;
     v->launched = 0;
@@ -73,8 +88,15 @@ int hvf_vmcs_enter(struct hvf_vcpu *v) {
     v->irqoff_from = mach_absolute_time();
     v->prev_vmcs = vmx_vmptrst();
     if (v->prev_vmcs == v->vmcs.pa) {
+        if (!v->launched) {
+            /* Current VMCS could still be launched if a prior clear missed. */
+            if (vmx_vmclear(v->vmcs.pa) || vmx_vmptrld(v->vmcs.pa)) {
+                (void)ml_set_interrupts_enabled(v->saved_intr);
+                return 1;
+            }
+        }
         v->loaded_cpu = cpu;
-        v->vmcs_keep = 1;
+        v->vmcs_keep = g_vmcs_sleeping ? 0 : 1;
         return 0;
     }
     if (vmx_vmptrld(v->vmcs.pa)) {
@@ -86,7 +108,7 @@ int hvf_vmcs_enter(struct hvf_vcpu *v) {
     /* Re-loading a VMCS puts it in clear state if something cleared it behind us. */
     v->launched = 0;
     if (v->prev_vmcs == ~0ull) {
-        v->vmcs_keep = 1;
+        v->vmcs_keep = g_vmcs_sleeping ? 0 : 1;
     } else {
         /* Another hypervisor's VMCS was current on this CPU: restore it on leave. */
         v->vmcs_keep = 0;

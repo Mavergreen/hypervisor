@@ -49,11 +49,13 @@ static void vm_destroy_locked(void) {
     for (i = 0; i < HVF_MAX_VCPU; i++) { g_dying[i] = 0; lck_mtx_unlock(g_vcpu_lock[i]); }
 }
 
-/* Clear any persistent VMCS before the host enters S3/standby. */
-static void hvf_on_sleep(void) {
+/* Clear any persistent VMCS before the host enters S3/standby, and keep
+   VMCSes cleared until the host has powered back on. */
+static void hvf_on_sleep(int sleeping) {
     uint32_t i;
     lck_mtx_lock(g_vm_lock);
-    if (g_vm) {
+    hvf_vmx_set_sleeping(sleeping);
+    if (sleeping && g_vm) {
         for (i = 0; i < HVF_MAX_VCPU; i++) hvf_vmx_vcpu_kick(g_vm, i);
         for (i = 0; i < HVF_MAX_VCPU; i++) lck_mtx_lock(g_vcpu_lock[i]);
         hvf_vmx_vm_clear_all(g_vm);

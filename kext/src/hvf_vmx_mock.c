@@ -143,6 +143,7 @@ int hvf_vmx_fpstate_write(struct hvf_vm *vm, uint32_t vcpu, const void *buf, uin
 
 void hvf_vmx_vcpu_kick(struct hvf_vm *vm, uint32_t vcpu) { (void)vm; (void)vcpu; }
 void hvf_vmx_vm_clear_all(struct hvf_vm *vm) { (void)vm; }
+void hvf_vmx_set_sleeping(int sleeping) { (void)sleeping; }
 
 int hvf_vmx_vcpu_run(struct hvf_vm *vm, uint32_t vcpu, uint32_t reenter,
                      uint32_t *exit_reason, uint64_t *qualification, uint32_t *kicked) {
