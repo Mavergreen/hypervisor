@@ -69,7 +69,7 @@ EOF
 "$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -mmacosx-version-min=10.9 \
   -isysroot "$SDK" -Wall -Wextra -std=c99 -O2 -I"$MAVERICKS_ROOT/shim/include" -I"$MAVERICKS_ROOT/common" \
   -dynamiclib -install_name /Library/Frameworks/Hypervisor.framework/Versions/A/Hypervisor \
-  -compatibility_version 1 -current_version 1 \
+  -compatibility_version 1 -current_version 1 -framework IOKit \
   -o "$F/Versions/A/Hypervisor" "$MAVERICKS_ROOT/shim/src/hv.c" >&2
 ln -sfn A "$F/Versions/Current"
 ln -sfn Versions/Current/Headers "$F/Headers"

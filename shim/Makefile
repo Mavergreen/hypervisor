@@ -11,7 +11,8 @@ $(BIN): src/hv.c include/Hypervisor/hv.h include/Hypervisor/hv_vmx.h include/Hyp
 	cp include/Hypervisor/*.h $(FW)/Versions/A/Headers/
 	$(CC) $(CFLAGS) -dynamiclib \
 		-install_name $(INSTALL_NAME) \
-		-compatibility_version 1 -current_version 1 -o $(BIN) src/hv.c
+		-compatibility_version 1 -current_version 1 \
+		-framework IOKit -o $(BIN) src/hv.c
 	ln -sfn A $(FW)/Versions/Current
 	ln -sfn Versions/Current/Headers $(FW)/Headers
 	ln -sfn Versions/Current/Hypervisor $(FW)/Hypervisor
