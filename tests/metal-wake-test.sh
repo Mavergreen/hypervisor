@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 D=$(mktemp -d /tmp/hvf-wake.XXXXXX)
 trap 'rm -rf "$D"' EXIT
 export HOME=$D PATH="$D/bin:$PATH"
-mkdir -p "$D/bin" "$D/hvf/tools" "$D/hvf/tests" "$D/hvf/alpine"
+mkdir -p "$D/bin" "$D/hvf/tools" "$D/hvf/tests" "$D/hvf/alpine" "$D/hvf/probe"
 echo 'disk-read expected' > "$D/hvf/alpine/reference"
 echo 'wired_settle() { :; }' > "$D/hvf/tools/wired.sh"
 cat > "$D/bin/stub" <<'F'
@@ -33,6 +33,12 @@ exit 0
 F
 chmod +x "$D/bin/stub"
 for c in sudo sysctl make kextstat vm_stat sleep caffeinate pmset; do ln -s stub "$D/bin/$c"; done
+cat > "$D/hvf/probe/hvf_probe" <<'F'
+#!/bin/sh
+echo "hvf_probe $*" >> "$HOME/log"
+echo "ALL PASS"
+F
+chmod +x "$D/hvf/probe/hvf_probe"
 cat > "$D/hvf/tools/alpine.sh" <<'F'
 echo "alpine $*" >> "$HOME/log"
 case $1 in
