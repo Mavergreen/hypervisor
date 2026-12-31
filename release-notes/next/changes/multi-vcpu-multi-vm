@@ -1,1 +1,1 @@
-Support up to 16 concurrent vCPUs per VM and up to 64 simultaneous VMs via an IOKit user client that loads automatically at boot, allows non-root callers, and enforces a host-wide wired-RAM cap.
+Support up to 16 vCPUs per VM and 64 simultaneous VMs via a boot-loaded IOKit user client allowing non-root callers with a wired-RAM cap.
