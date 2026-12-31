@@ -8,6 +8,22 @@ Apple's HVF first appeared in 10.10 Yosemite. This is not a backport, but rather
 
 The kernel extension loads automatically at boot (`IOResources` matching) and does not require `sudo`. It supports up to 16 vCPUs per VM and up to 64 simultaneous VMs (one per process).
 
+### Bare-metal opt-in
+
+On a real Mac (outside a VM), the kext refuses to load until you opt that machine in:
+
+```sh
+sudo sh -c 'sysctl -n hw.model > /etc/hvf-metal-ok'
+```
+
+Then reboot (or run `sudo kextload /Library/Extensions/hypervisor.kext`).
+
+Tested bare-metal models:
+
+- `MacBookPro10,1` (Ivy Bridge, OS X 10.9.5)
+
+Please file an issue if your Mac isn't listed and works well, or is listed and doesn't.
+
 You need a `qemu` linked with `Hypervisor.framework`, currently left as an exercise for the reader.
 
 Some examples of accelerated guests:
