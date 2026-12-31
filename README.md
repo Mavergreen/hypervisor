@@ -6,6 +6,8 @@ Apple's HVF first appeared in 10.10 Yosemite. This is not a backport, but rather
 
 ## How to use
 
+The kernel extension loads automatically at boot (`IOResources` matching) and does not require `sudo`. It supports up to 16 vCPUs per VM and up to 64 simultaneous VMs (one per process).
+
 You need a `qemu` linked with `Hypervisor.framework`, currently left as an exercise for the reader.
 
 Some examples of accelerated guests:
@@ -15,7 +17,7 @@ Some examples of accelerated guests:
 ```sh
 curl -O https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-virt-3.25.1-x86_64.iso
 qemu-system-x86_64 \
-    -accel hvf -machine pc -cpu host -m 512 -smp 1 \
+    -accel hvf -machine pc -cpu host -m 512 -smp 2 \
     -display none -serial mon:stdio \
     -cdrom alpine-virt-3.25.1-x86_64.iso -boot d \
     -netdev user -device virtio-net-pci
@@ -27,7 +29,7 @@ qemu-system-x86_64 \
 curl -O https://cdn.netbsd.org/pub/NetBSD/images/11.1/NetBSD-11.1-amd64-live.img.gz
 gunzip NetBSD-11.1-amd64-live.img.gz
 qemu-system-x86_64 \
-    -accel hvf -machine pc -cpu host -m 2048 -smp 1 \
+    -accel hvf -machine pc -cpu host -m 2048 -smp 2 \
     -display none -serial mon:stdio \
     -drive file=NetBSD-11.1-amd64-live.img,if=virtio,format=raw \
     -netdev user -device virtio-net-pci
@@ -43,9 +45,7 @@ When NetBSD's boot loader comes up:
 
 Compared to 10.10's Hypervisor.framework, and to VMware Fusion 8:
 
-- One VM at a time
-- One vCPU at a time (`-smp 1`)
-- Exit-heavy workloads (MMIO, EPT) are not yet optimized (no `VMRESUME` / VMCS caching)
+- Up to 16 vCPUs per VM and 64 simultaneous VMs (one per process), subject to a host-wide wired-RAM cap
 - No `vmnet.framework`, only QEMU's user-mode networking
 - NetBSD chooses emulated `hpet0`, which loses time across sleep and load
 - Standby and hibernation have not been tested

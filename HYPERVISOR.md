@@ -937,6 +937,65 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     fallbacks. Fusion VM and services stopped afterward.
   - Still open: 4-hour `6c` endurance on `cbce57a`, and `MacPro6,1` metal
     check (deferred until that machine is free).
+- **Multi-vCPU, multi-VM (`IOUserClient`), and metal check 3, 2026-12-30**
+  (branch `hvf-multi-vcpu-vm`, `f85fa42`..`bb5d519`, source `447cb7f33666`).
+  Replaced the single-open `/dev/hvf` `cdevsw` with an IOKit `HVFService`
+  (matching `IOResources`, boot-loaded) and per-connection `HVFUserClient`
+  instances bound 1:1 to `owningTask`, enabling non-root callers, up to 16
+  concurrent vCPUs per VM, up to 64 simultaneous VMs (one per process),
+  per-CPU VMCS ownership (`g_cpu_vmcs[64]`) for multi-vCPU/multi-VM
+  `VMRESUME`, a shared VM-wide TSC baseline, and a host-wide wired-RAM cap
+  across guest RAM, EPT tables, and vCPU pages.
+  - **`IOConnectCallStructMethod` vs `ioctl` overhead** (`MacBookPro10,1`,
+    10.9.5, non-root `uid=501`):
+    - `./probe/hvf_probe --only count` (200 ms spin): 4.64 µs/entry (22
+      entries, 0.102 ms interrupts-off total, max 0.010 ms;
+      `kern.hvf.entries` 32, `resumes` 31, `vmcs_fallbacks` 0,
+      `irqoff_total_ns` 155,975, `irqoff_max_ns` 9,733, `irqoff_hist`
+      `32 0 0 0`, `wired_bytes` 0) vs `hvf-speed` `ioctl` baseline
+      4.61 µs/entry (23 entries, 0.106 ms, max 0.018 ms).
+    - `./probe/hvf_probe --kick-latency 1000` (non-root): no signal median
+      0.028 / p99 0.040 / worst 0.063 ms; signal after 0.023 / 0.044 /
+      0.056 ms; signal before 0.034 / 0.055 / 0.090 ms (0/1000 over 1 ms).
+      `kern.hvf.entries` 5,797, `resumes` 5,753 (99.2%), `vmcs_fallbacks` 0,
+      `irqoff_total_ns` 30,407,380 (5.25 µs/entry), `irqoff_max_ns` 27,654,
+      `irqoff_hist` `5797 0 0 0`, `wired_bytes` 0 (comparable to `ioctl`
+      baseline 5.31 µs/entry).
+    - Alpine Lua 5.4.9 `/work/compile` (non-root, single-threaded `make`):
+      `-smp 1` 19 s (`wired_bytes` 554,975,232 running, 0 after; vs 17–18 s
+      `ioctl` baseline), `-smp 2` 39 s (`wired_bytes` 554,999,808),
+      `-smp 4` 47 s; parallel `make -j4` on `-smp 4` completed in 14 s with
+      matching SHA-256 (`8878aa25...`, `entries` 1,399,228, `resumes`
+      546,421, `vmcs_fallbacks` 0, `irqoff_max_ns` 37,791, `irqoff_hist`
+      `1399228 0 0 0`, `wired_bytes` 555,048,960 running, 0 after).
+  - **SMP and simultaneous-VM guest workloads** (`MacBookPro10,1`, non-root
+    `uid=501`):
+    - Alpine Linux (`qemu -accel hvf -smp 2` and `-smp 4`): reported `nproc`
+      2 and 4, clocksource `tsc-early`, zero TSC instability warnings in
+      `dmesg`.
+    - NetBSD 11.0 (`qemu -accel hvf -m 2048 -smp 2`, live image): reached
+      `login:` in 40.0 s, reported `hw.ncpu = 2` and `hw.ncpuonline = 2`,
+      `wired_bytes` 2,168,696,832 running and 0 after `poweroff`.
+    - Two simultaneous Alpine VMs (`-smp 2` each, non-root): both reached
+      SSH in 33 s (`nproc=2`, `tsc-early`, combined `wired_bytes`
+      1,109,999,616), completed concurrent `disk-read` and `compile`
+      workloads in 56 s with matching digests on both VMs, and returned
+      `kern.hvf.wired_bytes` to 0 after exit.
+  - **Metal check 3 ladder** (`tools/metal.sh magical-mattress climb RUNG`,
+    `bb5d519`, source `447cb7f33666`): every rung `1`, `2` (including `smp`,
+    `multivm`, `wiredcap`, and `wired_bytes == 0`), `3a`, `3b`, `4` (10,000
+    FPU-soak iterations idle + busy, 1,242 FP checks right, 0 wrong), `5`,
+    `6a`, `6b` (compile 20 s, installer 158 s), `7c` (sleep/wake with no VM,
+    idle Alpine disk-read hashes matched, spinning vCPU 117,078 to 118,943
+    entries in 2 s), `7a` (beside Fusion kexts), and `7b` (beside busy
+    Fusion VM, `R 1728 W 0 up 218 oops 0`) passed with zero `hvf:` warnings
+    in syslog. Wired page deltas: `1` -85 (418,023→417,938), `2` +3
+    (417,942→417,945), `3a` +79 (418,017→418,096), `3b` +2
+    (418,022→418,024), `4` -401 (418,020→417,619), `5` +45
+    (418,063→418,108), `6a` -23 (418,144→418,121), `6b` -419
+    (418,168→417,749), `7c` +1,367 (443,341→444,708), `7a` -1,436
+    (445,727→444,291), `7b` -123 (511,956→511,833). Restored with
+    `tools/metal-prep.sh magical-mattress off`.
 - **OPEN after metal check 1 on the laptop.**
   - Everything above on the MacPro6,1: 12 threads, most of them idle. Put off
     until just before the first release (maintainer, 2026-12-27).
