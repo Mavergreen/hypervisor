@@ -233,6 +233,7 @@ jobs:
             sudo -n installer -pkg "dist/hypervisor-$VER.pkg" -target /
             test -d /Library/Extensions/hypervisor.kext
             test -d /Library/Frameworks/Hypervisor.framework
+            sudo -n kextutil -t -n /Library/Extensions/hypervisor.kext
             got="$(/usr/libexec/PlistBuddy -c 'Print :version' /usr/local/mavergreen/hypervisor/mavergreen.plist)"
             [ "$got" = "$VER" ] || { echo "installed hypervisor is $got, expected $VER"; exit 1; }
             sudo -n kextstat -b dev.mavergreen.hypervisor 2>/dev/null || true

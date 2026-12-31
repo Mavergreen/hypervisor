@@ -1,0 +1,1 @@
+Fix unresolved static destructor symbol when loading the kernel extension on Mac OS X 10.9.5 and verify kernel linkability in release checks.

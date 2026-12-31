@@ -27,7 +27,7 @@ endif
 
 SRC = src/hvf_info.c src/hvf_main.c src/hvf_count.c $(VMX_SRC)
 CXX_OBJ = hvf_iokit.o $(VMX_OBJ)
-CXXKFLAGS = $(filter-out -std=gnu99,$(KFLAGS)) -std=gnu++11 -Wno-deprecated-register -fno-rtti -fno-exceptions -fapple-kext
+CXXKFLAGS = $(filter-out -std=gnu99,$(KFLAGS)) -std=gnu++11 -Wno-deprecated-register -fno-rtti -fno-exceptions -fno-use-cxa-atexit -fno-threadsafe-statics -fapple-kext
 
 # Rebuilt every time: mock and real share one output path.
 .PHONY: $(EXEC)
