@@ -30,7 +30,7 @@ check() {
     pmset -g ps | grep -q 'AC Power'; line $? power "$(pmset -g ps | head -1)"
     [ "$(cat $OK 2> /dev/null)" = "$(sysctl -n hw.model)" ]; line $? lock "$OK $(cat $OK 2> /dev/null || echo missing)"
     [ -s $M/canary ] && [ -s $M/canary.sum ]; line $? canary "$(ls -l $M/canary 2> /dev/null | awk '{ print $5 }') bytes"
-    ! kextstat | grep -q com.schmonz.hvf || false; line $? hvf "$(kextstat | grep -c com.schmonz.hvf) kexts of ours loaded"
+    ! kextstat | grep -q dev.mavergreen.hypervisor || false; line $? hvf "$(kextstat | grep -c dev.mavergreen.hypervisor) kexts of ours loaded"
     v=$(df -g / | awk 'NR == 2 { print $4 }'); [ "$v" -ge 10 ]; line $? space "$v GB free"
     v=$(who | grep console); [ -z "$v" ] || echo "note  someone is logged in at the console: $v"
 }
@@ -57,7 +57,7 @@ on)
         sudo -n automount -vc > /dev/null 2>&1
     fi
     for v in $(nfs); do sudo -n umount "$v" && echo "did: unmounted $v" || echo "in use: $v (someone has a file or a shell there)"; done
-    if kextstat | grep -q com.schmonz.hvf; then sudo -n kextunload -b com.schmonz.hvf && echo "did: our own kext unloaded"; fi
+    if kextstat | grep -q dev.mavergreen.hypervisor; then sudo -n kextunload -b dev.mavergreen.hypervisor && echo "did: our own kext unloaded"; fi
     if fusion; then sudo -n "$SERVICES" --stop > $M/fusion.log 2>&1 && touch "$M/fusion.stopped" || exit 1; echo "did: Fusion's services stopped"; fi
     if [ ! -e "$OK" ]; then
         echo "$model" | sudo -n tee "$OK" > /dev/null || exit 1
@@ -74,8 +74,8 @@ on)
     fi
     check; exit $bad ;;
 off)
-    if kextstat | grep -q com.schmonz.hvf; then
-        sudo -n kextunload -b com.schmonz.hvf || exit 1
+    if kextstat | grep -q dev.mavergreen.hypervisor; then
+        sudo -n kextunload -b dev.mavergreen.hypervisor || exit 1
         echo "undid: our kext unloaded"
     fi
     if [ -e "$M/fstab.saved" ]; then

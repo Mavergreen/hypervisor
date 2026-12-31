@@ -30,9 +30,6 @@ for f in "$MAVERICKS_ROOT"/kext/src/*; do
   esac
 done
 cp "$MAVERICKS_ROOT/kext/Info.plist.in" "$KEXT_SRC/Info.plist.in"
-sed -e 's/KMOD_EXPLICIT_DECL(com\.schmonz\.hvf, "0\.1\.0"/KMOD_EXPLICIT_DECL(dev.mavergreen.hypervisor, HVF_VERSION/' \
-  "$KEXT_SRC/hvf_info.c" > "$KEXT_SRC/hvf_info.c.new"
-mv "$KEXT_SRC/hvf_info.c.new" "$KEXT_SRC/hvf_info.c"
 
 sh "$SHIPYARD_SCRIPTS/build-kext.sh" --name hypervisor --src "$KEXT_SRC" \
   --include "$MAVERICKS_ROOT/common" --version "$VERSION" --version-macro HVF_VERSION \

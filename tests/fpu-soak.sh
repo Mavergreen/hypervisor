@@ -5,7 +5,7 @@
 #   the same registers. Computes a reference with the kext unloaded, then runs
 #   N probe iterations while the same computation repeats beside them.
 work() { awk 'BEGIN { for (i = 1; i < 400000; i++) { s += sin(i) * sqrt(i); t = t * 0.999 + s / i } printf "%.17g %.17g\n", s, t }'; }
-sudo kextunload -b com.schmonz.hvf 2>/dev/null
+sudo kextunload -b dev.mavergreen.hypervisor 2>/dev/null
 ref=$(work)
 make load HVF_VMX_IMPL=real >/dev/null 2>&1 || { echo "FAIL: kext load"; exit 1; }
 sudo ./probe/hvf_probe "$1" > /tmp/fpu-soak.out 2>&1 &

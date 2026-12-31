@@ -25,7 +25,7 @@ sudo)
     ./probe/hvf_probe) echo "ALL PASS" ;;
     esac ;;
 make) touch "$HOME/loaded" ;;
-kextstat) [ ! -f "$HOME/loaded" ] || echo com.schmonz.hvf ;;
+kextstat) [ ! -f "$HOME/loaded" ] || echo dev.mavergreen.hypervisor ;;
 vm_stat) echo 'Pages wired down: 100.' ;;
 sleep) /bin/sleep 0.1 ;;
 esac

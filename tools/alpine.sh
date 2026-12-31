@@ -105,7 +105,7 @@ up)
     fi
     if on "$alive"; then echo "alpine: a QEMU from an earlier up is running, pid $(on "cat $R/pid0") [$accel]" >&2; exit 3; fi
     if on 'nc -z 127.0.0.1 2222 >/dev/null 2>&1'; then echo "alpine: port 2222 is taken [$accel]" >&2; exit 3; fi
-    [ $accel = tcg ] || on 'kextstat | grep -q com.schmonz.hvf ||
+    [ $accel = tcg ] || on 'kextstat | grep -q dev.mavergreen.hypervisor ||
         (cd ~/hvf && make load HVF_VMX_IMPL=real >/dev/null 2>&1)' || die "the kext does not load"
     on "$sudo rm -rf $R; mkdir $R; cd $R
         $sudo nohup env DYLD_FRAMEWORK_PATH=$shim $qemu/qemu-system-x86_64 -L $qemu -pidfile $R/pid \

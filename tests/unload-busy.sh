@@ -11,9 +11,9 @@ while ! grep -qx spinning /tmp/hvf-unload-busy.out 2>/dev/null; do
     [ $n -lt 50 ] || { kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "FAIL: spinner did not start"; exit 1; }
     sleep 0.1
 done
-if ! sudo kextunload -b com.schmonz.hvf 2>/dev/null; then
+if ! sudo kextunload -b dev.mavergreen.hypervisor 2>/dev/null; then
     kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-    if kextstat | grep -q com.schmonz.hvf; then
+    if kextstat | grep -q dev.mavergreen.hypervisor; then
         echo "PASS: unload refused while client was open"; exit 0
     fi
     echo "FAIL: kextunload failed and kext is gone"; exit 1
@@ -25,7 +25,7 @@ while kill -0 "$pid" 2>/dev/null; do
     sleep 0.1
 done
 wait "$pid" 2>/dev/null || true
-if kextstat | grep -q com.schmonz.hvf; then
+if kextstat | grep -q dev.mavergreen.hypervisor; then
     echo "FAIL: kext still loaded after kextunload"; exit 1
 fi
 make load HVF_VMX_IMPL=real >/dev/null 2>&1 || { echo "FAIL: kext failed to reload"; exit 1; }

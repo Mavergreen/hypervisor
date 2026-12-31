@@ -22,7 +22,7 @@ for after in $(awk -v t="$t" 'BEGIN { print 0.2 * t, 0.4 * t, 0.7 * t }'); do
             n=$((n + 1)); [ $n -le 20 ] || { echo "FAIL: QEMU still there 2 s after SIGKILL"; exit 1; }
             sleep 0.1
         done
-        sudo kextunload -b com.schmonz.hvf || { echo "FAIL: kext would not unload"; exit 1; }
+        sudo kextunload -b dev.mavergreen.hypervisor || { echo "FAIL: kext would not unload"; exit 1; }
         cd ~/hvf && make load HVF_VMX_IMPL=real >/dev/null 2>&1 || { echo "FAIL: kext would not load again"; exit 1; }
         ' 2>/dev/null || { wait $boot || true; echo "FAIL: killed after $after s"; exit 1; }
     wait $boot || true

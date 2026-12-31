@@ -30,7 +30,7 @@ trap 'echo 1 > $L/ended; $A kill hvf; exit 1' INT TERM
 began=$(date +%s)
 sudo launchctl unload $ntp
 # spec: HYPERVISOR.md -- Loaded afresh, so that the counters and the log are this run's alone.
-sudo kextunload -b com.schmonz.hvf 2> /dev/null
+sudo kextunload -b dev.mavergreen.hypervisor 2> /dev/null
 make load HVF_VMX_IMPL=real > /dev/null 2>&1 || { echo 1 > $L/ended; echo "the kext does not load"; exit 1; }
 
 # spec: HYPERVISOR.md -- sample N: the counters, zones and clocks now. Alpine's clock is read between

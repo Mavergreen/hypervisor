@@ -25,5 +25,5 @@ echo "wired pages: $before before, $during while spinning, $after after"
 [ $((during - before)) -ge 200 ] || { echo "FAIL: the guest memory never showed as wired"; exit 1; }
 d=$((after - before)); [ $d -lt 0 ] && d=$((-d))
 [ $d -le 100 ] || { echo "FAIL: wired pages did not come back"; exit 1; }
-sudo kextunload -b com.schmonz.hvf || { echo "FAIL: kext would not unload"; exit 1; }
+sudo kextunload -b dev.mavergreen.hypervisor || { echo "FAIL: kext would not unload"; exit 1; }
 echo "PASS: killed while in the guest"

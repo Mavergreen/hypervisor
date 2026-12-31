@@ -17,7 +17,7 @@ sleep 5
 sudo dtrace -q -x dynvarsize=64m -n '
     fbt::spec_ioctl:entry /strstr(execname, "qemu") != NULL/ { self->in = 1; @c = count(); }
     fbt::spec_ioctl:return { self->in = 0; }
-    fbt:com.schmonz.hvf:hvf_vmx_vcpu_run:entry /self->in/ { @r = count(); }
+    fbt:dev.mavergreen.hypervisor:hvf_vmx_vcpu_run:entry /self->in/ { @r = count(); }
     fbt::kalloc_canblock:entry, fbt::zalloc_canblock:entry /self->in/ { @a = count(); @w[stack(6)] = count(); }
     tick-60s { exit(0); }
     END { printa("ioctls %@d\n", @c); printa("runs %@d\n", @r); printa("allocations %@d\n", @a); printa(@w); }' > $O 2>&1

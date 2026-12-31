@@ -54,7 +54,7 @@ run)
   args=
   for a in "$@"; do args="$args '$(printf %s "$a" | sed "s/'/'\\\\''/g")'"; done
   tools/on.sh "
-    kextstat | grep -q com.schmonz.hvf || (cd ~/hvf && make load HVF_VMX_IMPL=real >/dev/null 2>&1)
+    kextstat | grep -q dev.mavergreen.hypervisor || (cd ~/hvf && make load HVF_VMX_IMPL=real >/dev/null 2>&1)
     cd ~/qemu && rm -f out err in && mkfifo in && exec 3<>in
     sudo env DYLD_FRAMEWORK_PATH=\$HOME/hvf/shim sh -c 'echo \$\$ > pid; exec ./qemu-system-x86_64 -L . \"\$@\" < in > out 2> err' qemu $args &
     n=0; sent=; how='timed out'

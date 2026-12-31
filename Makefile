@@ -27,7 +27,7 @@ load: may-load kext
 	sudo kextutil -v $(LOADDIR)/hvf.kext
 
 unload:
-	-sudo kextunload -b com.schmonz.hvf
+	-sudo kextunload -b dev.mavergreen.hypervisor
 
 # For clients built against /Library/Frameworks/Hypervisor.framework (QEMU).
 install-framework: shim

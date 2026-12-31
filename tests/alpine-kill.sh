@@ -43,7 +43,7 @@ for try in 1 2 3; do
     case $rc in 0) break ;; 1) ;; *) fail "wired pages did not come back" ;; esac
 done
 mine=
-on 'sudo -n kextunload -b com.schmonz.hvf' || fail "the kext would not unload"
+on 'sudo -n kextunload -b dev.mavergreen.hypervisor' || fail "the kext would not unload"
 on 'cd ~/hvf && make load HVF_VMX_IMPL=real > /dev/null 2>&1' || fail "the kext would not load again"
 sh tests/alpine-work.sh hvf || fail "the workloads after the kill"
 echo "PASS: killed during disk-write"

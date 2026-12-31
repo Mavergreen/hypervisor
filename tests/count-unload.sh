@@ -9,7 +9,7 @@ make load HVF_VMX_IMPL=real >/dev/null 2>&1     # sets up /tmp/hvf-load; harmles
 ( while :; do sysctl -n kern.hvf.exits; done ) >/dev/null 2>&1 & r2=$!
 i=0; bad=0
 while [ $i -lt "$n" ]; do
-    sudo kextunload -b com.schmonz.hvf >/dev/null 2>&1 || bad=$((bad + 1))
+    sudo kextunload -b dev.mavergreen.hypervisor >/dev/null 2>&1 || bad=$((bad + 1))
     sudo kextload /tmp/hvf-load/hvf.kext >/dev/null 2>&1 || bad=$((bad + 1))
     i=$((i + 1))
 done

@@ -12,13 +12,13 @@ ok() { n=$((n + 1)); [ "$2" = "$3" ] || { bad=$((bad + 1)); echo "$1: wanted $2,
 put() { sudo rm -rf /tmp/hvf-lock; sudo mkdir /tmp/hvf-lock; sudo cp -R kext/hvf.kext /tmp/hvf-lock/; sudo chown -R root:wheel /tmp/hvf-lock; }
 try() {         # loads directly, says whether it stayed, unloads
     sudo kextload $K > /dev/null 2>&1
-    if kextstat | grep -q com.schmonz.hvf; then echo loaded; else echo refused; fi
-    sudo kextunload -b com.schmonz.hvf > /dev/null 2>&1
+    if kextstat | grep -q dev.mavergreen.hypervisor; then echo loaded; else echo refused; fi
+    sudo kextunload -b dev.mavergreen.hypervisor > /dev/null 2>&1
 }
 # spec: HYPERVISOR.md -- The log is a 16 KB ring: a count of its lines need not grow.
 last_line() { sudo dmesg | grep '^hvf: ' | tail -1 | cut -c1-31; }
 trap 'sudo rm -rf $F /tmp/hvf-lock /tmp/hvf-lock-file; make unload load HVF_VMX_IMPL=real > /dev/null 2>&1' EXIT
-sudo kextunload -b com.schmonz.hvf 2> /dev/null
+sudo kextunload -b dev.mavergreen.hypervisor 2> /dev/null
 model=$(sysctl -n hw.model)
 
 make kext HVF_VMX_IMPL=real HVF_LOCK_TEST=1 > /dev/null 2>&1 || { echo "FAIL: build"; exit 1; }
@@ -43,7 +43,7 @@ ok "20 refusals leave no memory behind ($a to $b)" yes "$([ $((b - a)) -lt 400 ]
 echo "$model" | sudo tee $F > /dev/null;            ok "the right file" loaded "$(try)"
 sudo kextload $K; sudo ./probe/hvf_probe > /tmp/lock-probe.out 2>&1
 ok "and the probe passes" "ALL PASS" "$(tail -1 /tmp/lock-probe.out)"
-sudo kextunload -b com.schmonz.hvf > /dev/null 2>&1
+sudo kextunload -b dev.mavergreen.hypervisor > /dev/null 2>&1
 sudo rm $F
 make kext HVF_VMX_IMPL=mock HVF_LOCK_TEST=1 > /dev/null 2>&1; put
 ok "the mock needs no file" loaded "$(try)"

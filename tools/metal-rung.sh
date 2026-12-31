@@ -110,9 +110,9 @@ fail() {
 trap 'fail "interrupted"' INT TERM HUP
 say() { echo "STEP $*"; flush; }
 step() { what=$1; shift; say "$what"; "$@" || fail "$what"; }
-loaded() { kextstat | grep -q com.schmonz.hvf; }
+loaded() { kextstat | grep -q dev.mavergreen.hypervisor; }
 load() { loaded || make load HVF_VMX_IMPL=real > $R/load.out 2>&1 || { tail -5 $R/load.out; return 1; }; }
-unload() { ! loaded || { sudo -n kextunload -b com.schmonz.hvf && ! loaded; }; }
+unload() { ! loaded || { sudo -n kextunload -b dev.mavergreen.hypervisor && ! loaded; }; }
 wired() { vm_stat | awk '/Pages wired down/ { sub(/\./, "", $4); print $4 }'; }
 probe() { $P "$@" > $R/probe.out 2>&1; rc=$?; grep -v '^PASS' $R/probe.out | grep .; return $rc; }
 # spec: HYPERVISOR.md -- Another process's floating point, beside everything the rung does.
