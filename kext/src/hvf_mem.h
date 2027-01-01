@@ -20,7 +20,11 @@ void hvf_page_free(struct hvf_page *pg);
 /* A wired range of a task's memory. The pages cannot move or be paged out
    until hvf_user_unpin. */
 struct hvf_pin {
-    void *md;        /* IOMemoryDescriptor, opaque to C */
+    union {
+        void *single;   /* inline when one descriptor covers the range */
+        void **parts;
+    };
+    uint64_t size;
 };
 
 int      hvf_user_pin(struct hvf_pin *pin, void *task, uint64_t uva, uint64_t size);

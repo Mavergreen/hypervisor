@@ -8,7 +8,8 @@ ok() { n=$((n + 1)); [ "$2" = "$3" ] || { bad=$((bad + 1)); echo "$1: wanted $2,
 P=./probe/hvf_probe O=/tmp/probe-only.out
 names="skeleton prot32 regs long fpu irq kick mem count smp multivm wiredcap"
 $P --only nosuch > $O 2>&1;         ok "an unknown name exits 2" 2 $?
-ok "and lists the names" "$names" "$(sed -n 's/^tests: //p' $O)"
+# largemap requires a quiet host with more than 4 GiB available for wiring.
+ok "and lists the names" "$names largemap" "$(sed -n 's/^tests: //p' $O)"
 $P --only > $O 2>&1;                ok "no name exits 2" 2 $?
 $P --nosuch > $O 2>&1;              ok "an unknown option exits 2" 2 $?
 $P --risky nosuch > $O 2>&1;        ok "an unknown risky step exits 2" 2 $?

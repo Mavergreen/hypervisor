@@ -36,6 +36,7 @@ static const struct { const char *name; void (*run)(void); } tests[] = {
     { "skeleton", skeleton }, { "prot32", t_prot32 }, { "regs", t_regs }, { "long", t_long },
     { "fpu", t_fpu }, { "irq", t_irq }, { "kick", t_kick }, { "mem", t_mem }, { "count", t_count },
     { "smp", t_smp }, { "multivm", t_multivm }, { "wiredcap", t_wiredcap },
+    { "largemap", t_largemap },
 };
 #define NTESTS (sizeof tests / sizeof tests[0])
 

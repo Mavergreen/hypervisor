@@ -1,0 +1,1 @@
+Fix a memory mapping failure that prevented QEMU from starting virtual machines with 16 GiB of RAM.

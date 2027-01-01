@@ -996,9 +996,25 @@ Decided 2026-12-25; see the measurements under "reference implementations".
     (418,168→417,749), `7c` +1,367 (443,341→444,708), `7a` -1,436
     (445,727→444,291), `7b` -123 (511,956→511,833). Restored with
     `tools/metal-prep.sh magical-mattress off`.
+- **Large guest RAM mappings, 2027-01-01** (MacPro6,1, 10.9.5 13F1911).
+  On 2612.31.2 a direct probe calling `hv_vm_map` once at GPA 4 GiB
+  with anonymous read/write memory returned success for 4 GiB minus one
+  page and `0xfae94003` for 4 GiB, 4 GiB plus one page and 13 GiB.
+  All four sizes succeeded with the local 2701.1.1 kext. The kernel
+  now pins each range in pieces of at most 2 GiB, keeping a single
+  mapping and wired reservation. The precise failing IOKit operation
+  in the old path remains UNVERIFIED.
+  - On a quiet host with more than 4 GiB of wiring headroom, run
+    `hvf_probe --only largemap 3` separately from the default probe.
+    It printed `ALL PASS (3 iterations)`. This covers cleanup after a
+    denied final page, guest access above 4 GiB and unmapping across
+    a descriptor boundary. `sysctl kern.hvf.wired_bytes` returned 0.
+  - `echo quit | qemu-system-x86_64 -accel hvf -cpu host -smp 6 -m 16384 -nodefaults -display none -monitor stdio -S`
+    reached the QEMU 11.1.4 monitor and exited successfully. Both
+    `kern.hvf.wired_bytes` and `kern.hvf.vmcs_fallbacks` were 0 afterward.
 - **OPEN after metal check 1 on the laptop.**
-  - Everything above on the MacPro6,1: 12 threads, most of them idle. Put off
-    until just before the first release (maintainer, 2026-12-27).
+  - The full MacPro6,1 metal ladder. The large mapping tests above cover
+    only part of the work on that host.
   - Whether the INVEPT before entry is needed. Not tried on purpose: without it
     a guest may write to memory the host has taken back.
   - A host NMI or machine check that arrives while the guest runs.

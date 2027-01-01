@@ -75,6 +75,7 @@ void t_skeleton(int dump);
 void t_prot32(void);
 void t_kick(void);
 void t_mem(void);
+void t_largemap(void);
 void t_regs(void);
 void t_long(void);
 void t_fpu(void);

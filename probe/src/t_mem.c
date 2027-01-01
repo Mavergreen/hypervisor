@@ -4,6 +4,7 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <sys/mman.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 GUEST(touch);
@@ -151,4 +152,81 @@ void t_mem(void) {
     testvm_close(&t);
     munmap(buf, SIZE);
     munmap(other, 0x1000);
+}
+
+static uint64_t wired_bytes(void) {
+    uint64_t value = 0;
+    size_t len = sizeof value;
+    CHECK(sysctlbyname("kern.hvf.wired_bytes", &value, &len, NULL, 0) == 0
+          && len == sizeof value, "largemap: read wired bytes");
+    return value;
+}
+
+/* Opt in with --only largemap on a quiet host with over 4 GiB to spare. */
+void t_largemap(void) {
+    const uint64_t boundary = 2ull << 30, tail = 2 * boundary, size = tail + 0x2000;
+    const uint64_t page = 2ull << 20;
+    struct testvm t;
+    uint64_t initial = oracle ? 0 : wired_bytes();
+    CHECK(testvm_open(&t, CODE), "largemap: VM with code page");
+    if (!t.ok) { testvm_close(&t); return; }
+    char *tables = mmap(NULL, LONG_MEM, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    char *buf = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    CHECK(tables != MAP_FAILED && buf != MAP_FAILED, "largemap: allocate tables and 4 GiB plus two pages");
+    if (tables == MAP_FAILED || buf == MAP_FAILED) goto out;
+
+    /* Map the first page, both sides of 2 GiB, and the tail at 4 GiB
+       into low guest virtual addresses. The touch instructions use RSI
+       in long mode and have the same encoding as in protected mode. */
+    long_tables(tables);
+    uint64_t *pd = (uint64_t *)(tables + 0x3000);
+    pd[1] = BASE | 0x83;
+    pd[2] = (BASE + boundary - page) | 0x83;
+    pd[3] = (BASE + boundary) | 0x83;
+    pd[4] = (BASE + tail) | 0x83;
+    CHECK(OK(hv_vm_map(tables, 0, LONG_MEM, RWX)), "largemap: map page tables");
+    guest_load(t.page, guest_touch_start, guest_touch_end);
+    guest_state_long(t.vcpu, 0x1000);
+
+    if (!oracle) {
+        uint64_t before = wired_bytes();
+        CHECK(!mprotect(buf + tail + 0x1000, 0x1000, PROT_NONE), "largemap: deny access to final page");
+        CHECK(!OK(hv_vm_map(buf, BASE, size, RWX)), "largemap: invalid final pin fails");
+        uint64_t after = wired_bytes();
+        CHECK(after == before, "largemap: failed pin returns full reservation");
+        if (after != before) printf("  before=%llu after=%llu\n", before, after);
+        CHECK(!mprotect(buf + tail + 0x1000, 0x1000, PROT_READ | PROT_WRITE), "largemap: restore access");
+    }
+    hv_return_t ret = hv_vm_map(buf, BASE, size, RWX);
+    CHECK(OK(ret), "largemap: one map across 4 GiB");
+    if (!OK(ret)) {
+        printf("  hv_vm_map returned 0x%x\n", (unsigned)ret);
+        goto out;
+    }
+    uint32_t seen;
+    *(uint32_t *)buf = 0x1111;
+    *(uint32_t *)(buf + tail) = 0x2222;
+    CHECK(touch(&t, 4 * page, 1, 0x3333, &seen) == 12 && seen == 0x2222
+          && *(uint32_t *)(buf + tail) == 0x3333 && *(uint32_t *)buf == 0x1111,
+          "largemap: page at 4 GiB does not alias the first");
+    CHECK(touch(&t, 3 * page - 0x1000, 1, 0x4444, NULL) == 12
+          && *(uint32_t *)(buf + boundary - 0x1000) == 0x4444
+          && touch(&t, 3 * page, 1, 0x5555, NULL) == 12
+          && *(uint32_t *)(buf + boundary) == 0x5555,
+          "largemap: guest writes both sides of 2 GiB");
+    uint64_t mapped = oracle ? 0 : wired_bytes();
+    CHECK(OK(hv_vm_unmap(BASE + boundary - 0x1000, 0x2000)),
+          "largemap: carve across the pin boundary");
+    if (!oracle) CHECK(wired_bytes() + 0x2000 == mapped, "largemap: return exactly two pages");
+    CHECK(touch(&t, 3 * page - 0x1000, 0, 0, NULL) == 48
+          && touch(&t, 3 * page, 0, 0, NULL) == 48, "largemap: both removed pages fault");
+    CHECK(touch(&t, page, 0, 0, &seen) == 12 && seen == 0x1111
+          && touch(&t, 4 * page, 0, 0, &seen) == 12 && seen == 0x3333,
+          "largemap: both survivors retain their pages");
+    CHECK(OK(hv_vm_unmap(BASE, size)), "largemap: unmap both survivors");
+out:
+    testvm_close(&t);
+    if (buf != MAP_FAILED) munmap(buf, size);
+    if (tables != MAP_FAILED) munmap(tables, LONG_MEM);
+    if (!oracle) CHECK(wired_bytes() == initial, "largemap: restore initial wired charge");
 }
